@@ -1,6 +1,7 @@
 package web
 
 import (
+	"bufio"
 	"bytes"
 	"encoding/json"
 	"io"
@@ -8,6 +9,7 @@ import (
 	"net/http/cookiejar"
 	"net/http/httptest"
 	"net/url"
+	"os"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -38,6 +40,9 @@ type fixture struct {
 	client  *http.Client
 	base    *sqlitebase.Base
 	idx     *search.Index
+	app     *Server
+	cfg     *config.Config
+	dir     string
 	echoID  int64
 	netID   int64
 	origID  int64
@@ -53,7 +58,7 @@ func setup(t *testing.T) *fixture {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { base.Close() })
-	f := &fixture{t: t, base: base}
+	f := &fixture{t: t, base: base, dir: dir}
 
 	net := &msgbase.Area{Tag: "NETMAIL", Kind: msgbase.Netmail, CreatedAt: time.Now()}
 	echo := &msgbase.Area{Tag: "RU.TEST", Kind: msgbase.Echo, DefaultCharset: "CP866", Description: "Тесты", CreatedAt: time.Now()}
@@ -109,7 +114,9 @@ func setup(t *testing.T) *fixture {
 	cfg := &config.Config{
 		MessageBase: path, Name: "Eugene Erokhin", Reader: "Eugene Erokhin", Origin: "Jazz Station",
 		Charset: "CP866", QuoteMargin: &margin, PasswordHash: hash, SessionDays: 1,
+		Flags: config.Flags{Poke: filepath.Join(dir, "poke.flag"), NewMail: filepath.Join(dir, "newmail.flag")},
 	}
+	f.cfg = cfg
 	st, err := store.Open(path, "", cfg.Reader)
 	if err != nil {
 		t.Fatal(err)
@@ -129,7 +136,13 @@ func setup(t *testing.T) *fixture {
 	if err := f.idx.Sync(); err != nil {
 		t.Fatal(err)
 	}
-	f.srv = httptest.NewServer(New(cfg, st, f.idx, tpl, "test").Handler())
+	f.app = New(cfg, st, f.idx, tpl, "test")
+	// Short timeouts, as a real server has (longer), to show that the
+	// event stream outlives them.
+	f.srv = httptest.NewUnstartedServer(f.app.Handler())
+	f.srv.Config.ReadTimeout = 2 * time.Second
+	f.srv.Config.WriteTimeout = 2 * time.Second // more than a failed login's 1 s pause
+	f.srv.Start()
 	t.Cleanup(f.srv.Close)
 	jar, _ := cookiejar.New(nil)
 	f.client = &http.Client{Jar: jar}
@@ -542,4 +555,150 @@ func TestSearch(t *testing.T) {
 	if code := f.do("GET", "/api/search?q=%22%22", nil, nil, false); code != 400 {
 		t.Errorf("empty query: %d", code)
 	}
+}
+
+func TestPoke(t *testing.T) {
+	f := setup(t)
+	f.login()
+	flag := f.cfg.Flags.Poke
+
+	var me map[string]any
+	f.do("GET", "/api/me", nil, &me, false)
+	if me["poke"] != true {
+		t.Errorf("me.poke: %v", me["poke"])
+	}
+	if code := f.do("POST", "/api/poke", nil, nil, true); code != 200 {
+		t.Fatalf("poke: %d", code)
+	}
+	b, err := os.ReadFile(flag)
+	if err != nil || !strings.HasPrefix(string(b), "moread request ") {
+		t.Fatalf("flag after poke: %q %v", b, err)
+	}
+
+	// Saving does not poke unless asked to.
+	os.Remove(flag)
+	req := saveRequest{AreaID: f.echoID, To: "All", Subject: "x", Body: "y"}
+	f.do("POST", "/api/messages", req, nil, true)
+	if _, err := os.Stat(flag); err == nil {
+		t.Error("save poked without poke_on_save")
+	}
+	f.cfg.Flags.PokeOnSave = true
+	f.do("POST", "/api/messages", req, nil, true)
+	if b, _ := os.ReadFile(flag); !strings.HasPrefix(string(b), "moread save ") {
+		t.Errorf("flag after save: %q", b)
+	}
+
+	// Logging out pokes.
+	os.Remove(flag)
+	if code := f.do("POST", "/api/logout", nil, nil, true); code != 200 {
+		t.Fatalf("logout: %d", code)
+	}
+	if b, _ := os.ReadFile(flag); !strings.HasPrefix(string(b), "moread logout ") {
+		t.Errorf("flag after logout: %q", b)
+	}
+	// ... and only a logged-in user can poke.
+	if code := f.do("POST", "/api/poke", nil, nil, true); code != 401 {
+		t.Errorf("poke after logout: %d", code)
+	}
+
+	// Without a flag configured.
+	f.login()
+	f.cfg.Flags.Poke = ""
+	if code := f.do("POST", "/api/poke", nil, nil, true); code != 404 {
+		t.Errorf("poke without flag: %d", code)
+	}
+	if code := f.do("POST", "/api/logout", nil, nil, true); code != 200 {
+		t.Errorf("logout without flag: %d", code)
+	}
+}
+
+func TestNewMailFlag(t *testing.T) {
+	f := setup(t)
+	f.login()
+	flag := f.cfg.Flags.NewMail
+
+	// Listen to the event stream, as the page does.
+	req, _ := http.NewRequest("GET", f.srv.URL+"/api/events", nil)
+	resp, err := f.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if ct := resp.Header.Get("Content-Type"); ct != "text/event-stream" {
+		t.Fatalf("events content type %q", ct)
+	}
+	events := make(chan string, 10)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if strings.HasPrefix(sc.Text(), "event: ") {
+				events <- strings.TrimPrefix(sc.Text(), "event: ")
+			}
+		}
+		close(events)
+	}()
+	waitEvent := func(want bool) {
+		t.Helper()
+		select {
+		case ev, ok := <-events:
+			if !want {
+				t.Fatalf("unexpected event %q (open %v)", ev, ok)
+			}
+			if !ok || ev != "mail" {
+				t.Fatalf("event %q, stream open %v", ev, ok)
+			}
+		case <-time.After(500 * time.Millisecond):
+			if want {
+				t.Fatal("no event")
+			}
+		}
+	}
+	// Wait until the stream is registered before publishing.
+	for i := 0; i < 100 && len(f.app.events.subs) == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	// No flag: nothing happens.
+	last := f.app.checkNewMail(time.Time{})
+	waitEvent(false)
+
+	// A new message arrives and the tosser raises the flag: moread indexes
+	// it, removes the flag and tells the page.
+	tossed := &msgbase.Message{AreaID: f.echoID, From: []byte("Petr"), To: []byte("All"), Subject: []byte("tossed"),
+		Text: append(cp866("Свежая почта"), '\r'), State: msgbase.Received} // CP866, as the area is
+	if err := f.base.Add(tossed); err != nil {
+		t.Fatal(err)
+	}
+	os.WriteFile(flag, nil, 0o644)
+	last = f.app.checkNewMail(last)
+	waitEvent(true)
+	if _, err := os.Stat(flag); !os.IsNotExist(err) {
+		t.Errorf("flag not removed: %v", err)
+	}
+	if hits := f.search("свежая"); len(hits) != 1 {
+		t.Errorf("new mail not searchable at once: %d hits", len(hits))
+	}
+
+	// The stream outlives the server's 2 s timeouts.
+	time.Sleep(2500 * time.Millisecond)
+	os.WriteFile(flag, nil, 0o644)
+	last = f.app.checkNewMail(last)
+	waitEvent(true)
+
+	// Kept flags count when they are touched, once each time.
+	f.cfg.Flags.KeepNewMail = true
+	os.WriteFile(flag, nil, 0o644)
+	future := time.Now().Add(time.Minute)
+	os.Chtimes(flag, future, future)
+	last = f.app.checkNewMail(last)
+	waitEvent(true)
+	last = f.app.checkNewMail(last)
+	waitEvent(false)
+	if _, err := os.Stat(flag); err != nil {
+		t.Errorf("kept flag removed: %v", err)
+	}
+	later := future.Add(time.Minute)
+	os.Chtimes(flag, later, later)
+	f.app.checkNewMail(last)
+	waitEvent(true)
 }

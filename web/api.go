@@ -110,6 +110,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"nodelist":  s.st.HasNodelist(),
 		"scan":      len(s.cfg.ScanCommand) > 0,
 		"search":    s.idx != nil,
+		"poke":      s.cfg.Flags.Poke != "",
 	})
 }
 
@@ -730,6 +731,11 @@ func (s *Server) save(w http.ResponseWriter, req saveRequest, old *msgbase.Messa
 		log.Printf("saved message %d in %s to %s", m.ID, area.Tag, o.To)
 	}
 	s.requestScan()
+	if s.cfg.Flags.PokeOnSave {
+		if err := s.poke("save"); err != nil {
+			log.Printf("poke after save: %v", err)
+		}
+	}
 	writeJSON(w, map[string]any{"id": m.ID, "area_id": area.ID})
 }
 

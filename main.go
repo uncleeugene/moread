@@ -105,9 +105,10 @@ func serve(cfgPath string) error {
 		}
 	}
 
+	app := web.New(cfg, st, idx, tpl, Version)
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           web.New(cfg, st, idx, tpl, Version).Handler(),
+		Handler:           app.Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -118,6 +119,7 @@ func serve(cfgPath string) error {
 	if idx != nil {
 		go idx.Run(ctx.Done())
 	}
+	go app.Run(ctx)
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)

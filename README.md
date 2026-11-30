@@ -45,9 +45,26 @@ what you write to motoss to send.
 
 moread never writes packets. It stores what you write in the message base
 with `state = 'local'` (message base spec, Section 8.2), and the next
-`motoss scan` exports it. Either schedule the scan (momail's cron, every
-few minutes), or, when motoss runs in the same container, set
-`scan_command` and moread starts it after each message.
+`motoss scan` exports it.
+
+moread talks to whatever runs the tosser through semaphore files, as
+FidoNet programs always have (`flags` in `moread.yaml`):
+
+- **Poke flag.** moread creates it to ask for a toss and scan: when you log
+  out, when you press **⇅ Toss** (Shift+S), and, if you like, after every
+  message you save. The scheduler removes it and runs motoss.
+- **New-mail flag.** moread watches it. When it appears, moread updates its
+  search index, tells every open page (which refreshes at once and says how
+  many messages came), and removes it.
+
+`contrib/toss-on-poke.sh` connects the two for momail's scheduler: run it
+`@every 1m`; it tosses when poked and raises the new-mail flag afterwards.
+The same `touch` in a momail trigger after a session announces mail that
+arrived from a link.
+
+Without flags, schedule `motoss toss scan` yourself; or, when motoss runs
+in the same container as moread, set `scan_command` and moread starts it
+after each message.
 
 ## Running it
 

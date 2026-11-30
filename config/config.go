@@ -64,6 +64,9 @@ type Config struct {
 	// off.
 	SearchIndex string `yaml:"search_index"`
 
+	// Flags are semaphore files shared with whatever runs the tosser.
+	Flags Flags `yaml:"flags"`
+
 	// ScanCommand is run after a message is saved, for instance
 	// ["motoss", "-c", "/etc/ftn/motoss.yaml", "scan"], so that it goes out
 	// at once. Optional.
@@ -72,6 +75,19 @@ type Config struct {
 	// MainAddr is Address parsed (or the base's system address).
 	MainAddr ftn.Addr `yaml:"-"`
 	Path     string   `yaml:"-"`
+}
+
+// Flags are the semaphore files moread creates and watches.
+type Flags struct {
+	// Poke is created (or touched) to ask for the tosser to run: on
+	// logout, from the Toss button, and after each save with PokeOnSave.
+	// The scheduler that runs the tosser removes it.
+	Poke       string `yaml:"poke"`
+	PokeOnSave bool   `yaml:"poke_on_save"`
+	// NewMail is watched: when it appears, moread refreshes the open pages
+	// and removes it (or, with KeepNewMail, only notes its time).
+	NewMail     string `yaml:"new_mail"`
+	KeepNewMail bool   `yaml:"keep_new_mail"`
 }
 
 // Load reads and checks the configuration file.
@@ -95,6 +111,8 @@ func Load(path string) (*Config, error) {
 	c.MessageBase = abs(c.MessageBase)
 	c.NodelistIndex = abs(c.NodelistIndex)
 	c.Template = abs(c.Template)
+	c.Flags.Poke = abs(c.Flags.Poke)
+	c.Flags.NewMail = abs(c.Flags.NewMail)
 	switch c.SearchIndex {
 	case "off":
 	case "":

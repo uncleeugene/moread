@@ -97,6 +97,7 @@ const sameName = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().t
 // ---- Login ------------------------------------------------------------------
 
 function showLogin() {
+    stopEvents();
     $('#app').hidden = true;
     $('#login').hidden = false;
     $('#login-password').value = '';
@@ -1040,6 +1041,7 @@ document.addEventListener('keydown', (e) => {
         case 'p': case 'P': if (state.msg && state.msg.reply_to) gotoMessage(state.msg.reply_to); break;
         case 'v': case 'V': toggleKludges(); break;
         case 'Escape': if (state.search) exitSearch(); else handled = false; break;
+        case 'S': run(poke); break;
         case 't': case 'T': setThreads(!state.threaded); toast(state.threaded ? 'Threads' : 'Flat list'); break;
         case 'x': case 'X':
             if (threadsOn() && state.sel >= 0) toggleThread(state.tree[state.sel].rootId);
@@ -1205,6 +1207,46 @@ async function start() {
     $('#list').focus();
     clearInterval(start.timer);
     start.timer = setInterval(() => run(refresh), 60000);
+    $('#btn-poke').hidden = !state.me.poke;
+    startEvents();
+}
+
+// ---- Tosser and new mail --------------------------------------------------------
+
+async function poke() {
+    if (!state.me.poke) { toast('No poke flag is set up (flags.poke in moread.yaml).'); return; }
+    await api('/api/poke', { method: 'POST' });
+    toast('Asked the tosser to run.');
+}
+$('#btn-poke').addEventListener('click', () => { run(poke); $('#btn-poke').blur(); });
+
+const totalUnread = () => state.areas.reduce((n, a) => n + a.unread, 0);
+
+// When the server says mail was tossed: refresh now and say how much came.
+async function onNewMail() {
+    const before = totalUnread();
+    if (state.composing) await loadAreas(); // do not disturb the editor
+    else await refresh();
+    const n = totalUnread() - before;
+    if (n > 0) toast(`${n} new message${n === 1 ? '' : 's'}`);
+}
+
+function startEvents() {
+    stopEvents();
+    if (typeof EventSource === 'undefined') return;
+    const es = new EventSource('/api/events');
+    es.addEventListener('mail', () => run(onNewMail));
+    es.onerror = () => {
+        // Logged out (or the server is gone): the browser would retry for
+        // ever. The page's own refresh notices a lost login.
+        if ($('#app').hidden) stopEvents();
+    };
+    startEvents.es = es;
+}
+
+function stopEvents() {
+    if (startEvents.es) startEvents.es.close();
+    startEvents.es = null;
 }
 
 start();

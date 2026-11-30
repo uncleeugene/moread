@@ -30,14 +30,18 @@ type Server struct {
 	auth    *auth
 	version string
 	scans   chan struct{}
+	events  hub
+	// flagEvery is how often the new-mail flag is looked for.
+	flagEvery time.Duration
 }
 
 // New makes the server.
 func New(cfg *config.Config, st *store.Store, idx *search.Index, tpl compose.Template, version string) *Server {
 	s := &Server{
 		cfg: cfg, st: st, idx: idx, tpl: tpl, version: version,
-		auth:  newAuth(cfg.PasswordHash, cfg.SessionSecret, cfg.SessionDays, cfg.SecureCookie),
-		scans: make(chan struct{}, 1),
+		auth:      newAuth(cfg.PasswordHash, cfg.SessionSecret, cfg.SessionDays, cfg.SecureCookie),
+		scans:     make(chan struct{}, 1),
+		flagEvery: 5 * time.Second,
 	}
 	if len(cfg.ScanCommand) > 0 {
 		go s.scanLoop()
@@ -62,6 +66,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/messages", s.handleSave)
 	api.HandleFunc("GET /api/nodes", s.handleNodes)
 	api.HandleFunc("GET /api/search", s.handleSearch)
+	api.HandleFunc("POST /api/poke", s.handlePoke)
+	api.HandleFunc("GET /api/events", s.handleEvents)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) {
@@ -71,7 +77,7 @@ func (s *Server) Handler() http.Handler {
 		}
 		s.auth.handleLogin(w, r)
 	})
-	mux.Handle("POST /api/logout", s.auth.require(http.HandlerFunc(s.auth.handleLogout)))
+	mux.Handle("POST /api/logout", s.auth.require(http.HandlerFunc(s.handleLogout)))
 	mux.Handle("/api/", s.auth.require(api))
 
 	static, _ := fs.Sub(staticFiles, "static")
