@@ -14,6 +14,7 @@ import (
 
 	"github.com/uncleeugene/moread/compose"
 	"github.com/uncleeugene/moread/config"
+	"github.com/uncleeugene/moread/search"
 	"github.com/uncleeugene/moread/store"
 )
 
@@ -24,6 +25,7 @@ var staticFiles embed.FS
 type Server struct {
 	cfg     *config.Config
 	st      *store.Store
+	idx     *search.Index // nil: search is off
 	tpl     compose.Template
 	auth    *auth
 	version string
@@ -31,9 +33,9 @@ type Server struct {
 }
 
 // New makes the server.
-func New(cfg *config.Config, st *store.Store, tpl compose.Template, version string) *Server {
+func New(cfg *config.Config, st *store.Store, idx *search.Index, tpl compose.Template, version string) *Server {
 	s := &Server{
-		cfg: cfg, st: st, tpl: tpl, version: version,
+		cfg: cfg, st: st, idx: idx, tpl: tpl, version: version,
 		auth:  newAuth(cfg.PasswordHash, cfg.SessionSecret, cfg.SessionDays, cfg.SecureCookie),
 		scans: make(chan struct{}, 1),
 	}
@@ -59,6 +61,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/draft", s.handleDraft)
 	api.HandleFunc("POST /api/messages", s.handleSave)
 	api.HandleFunc("GET /api/nodes", s.handleNodes)
+	api.HandleFunc("GET /api/search", s.handleSearch)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) {

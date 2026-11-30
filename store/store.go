@@ -299,3 +299,148 @@ func (s *Store) FindNodes(q string, limit int) ([]Node, error) {
 	}
 	return out, nil
 }
+
+// IndexRow is a message as the search index needs it.
+type IndexRow struct {
+	ID, AreaID           int64
+	From, To, Subject    []byte
+	Text                 []byte
+	Charset, AreaCharset string
+	Local                bool
+}
+
+const indexColumns = `m.id, m.area_id, m.from_name, m.to_name, m.subject, m.text,
+	coalesce(m.charset, ''), coalesce(a.default_charset, ''), m.state = 'local'`
+
+func scanIndexRows(rows *sql.Rows) ([]IndexRow, error) {
+	defer rows.Close()
+	var out []IndexRow
+	for rows.Next() {
+		var r IndexRow
+		if err := rows.Scan(&r.ID, &r.AreaID, &r.From, &r.To, &r.Subject, &r.Text, &r.Charset, &r.AreaCharset, &r.Local); err != nil {
+			return nil, err
+		}
+		out = append(out, r)
+	}
+	return out, rows.Err()
+}
+
+// RowsAfter returns up to limit messages with an id above after, in order.
+func (s *Store) RowsAfter(after int64, limit int) ([]IndexRow, error) {
+	rows, err := s.db.Query(`SELECT `+indexColumns+` FROM messages m JOIN areas a ON a.id = m.area_id
+		WHERE m.id > ? ORDER BY m.id LIMIT ?`, after, limit)
+	if err != nil {
+		return nil, err
+	}
+	return scanIndexRows(rows)
+}
+
+// RowsByID returns the messages with these ids that still exist.
+func (s *Store) RowsByID(ids []int64) ([]IndexRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	rows, err := s.db.Query(`SELECT `+indexColumns+` FROM messages m JOIN areas a ON a.id = m.area_id
+		WHERE m.id IN (`+placeholders(len(ids))+`)`, int64Args(ids)...)
+	if err != nil {
+		return nil, err
+	}
+	return scanIndexRows(rows)
+}
+
+// LocalIDs returns the ids of the messages waiting for export.
+func (s *Store) LocalIDs() ([]int64, error) {
+	return s.ids(`SELECT id FROM messages WHERE state = 'local'`)
+}
+
+// AllIDs returns the id of every message.
+func (s *Store) AllIDs() ([]int64, error) { return s.ids(`SELECT id FROM messages`) }
+
+func (s *Store) ids(query string, args ...any) ([]int64, error) {
+	rows, err := s.db.Query(query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var id int64
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// FoundRow is a search result as the list shows it.
+type FoundRow struct {
+	Row
+	AreaID      int64
+	AreaTag     string
+	AreaCharset string
+}
+
+// Found returns the list rows of these messages, in the order of ids,
+// leaving out any that no longer exist.
+func (s *Store) Found(ids []int64) ([]FoundRow, error) {
+	if len(ids) == 0 {
+		return nil, nil
+	}
+	args := append([]any{s.reader}, int64Args(ids)...)
+	rows, err := s.db.Query(`
+		SELECT m.id, m.from_name, m.to_name, m.subject, coalesce(m.orig_addr, ''),
+		       coalesce(m.written_at, 0), m.tz_offset, coalesce(m.charset, ''), m.attr,
+		       coalesce(f.flags, 0), coalesce(m.reply_to_id, 0), m.state,
+		       a.id, a.tag, coalesce(a.default_charset, '')
+		FROM messages m
+		JOIN areas a ON a.id = m.area_id
+		LEFT JOIN message_flags f ON f.message_id = m.id AND f.reader = ?
+		WHERE m.id IN (`+placeholders(len(ids))+`)`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byID := map[int64]FoundRow{}
+	for rows.Next() {
+		var r FoundRow
+		var written int64
+		var tz sql.NullInt64
+		var state string
+		if err := rows.Scan(&r.ID, &r.From, &r.To, &r.Subject, &r.OrigAddr, &written, &tz,
+			&r.Charset, &r.Attr, &r.Flags, &r.ReplyToID, &state, &r.AreaID, &r.AreaTag, &r.AreaCharset); err != nil {
+			return nil, err
+		}
+		if written != 0 {
+			r.WrittenAt = time.Unix(written, 0).UTC()
+		}
+		if tz.Valid {
+			n := int(tz.Int64)
+			r.TZOffset = &n
+		}
+		r.State = msgbase.State(state)
+		byID[r.ID] = r
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	out := make([]FoundRow, 0, len(byID))
+	for _, id := range ids {
+		if r, ok := byID[id]; ok {
+			out = append(out, r)
+		}
+	}
+	return out, nil
+}
+
+func placeholders(n int) string {
+	return strings.TrimSuffix(strings.Repeat("?,", n), ",")
+}
+
+func int64Args(ids []int64) []any {
+	out := make([]any, len(ids))
+	for i, id := range ids {
+		out[i] = id
+	}
+	return out
+}

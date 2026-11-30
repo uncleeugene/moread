@@ -49,6 +49,12 @@ password_hash: '$2a$10$replace.this.with.the.output.of.moread.passwd.........'
 # the clear.
 #secure_cookie: true
 
+# Optional. moread's full-text index for searching all areas: its own file,
+# built on first start and kept up to date from then on. Default:
+# moread-search.sqlite next to the message base (moread must be able to
+# write there). "off" turns search off.
+#search_index: /home/ftn/.data/mail/moread-search.sqlite
+
 # Optional. Run after you save a message, so that it goes out at once
 # instead of with the next scheduled scan. Only works where motoss is
 # installed next to moread (in the same container).

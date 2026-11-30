@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/cookiejar"
 	"net/http/httptest"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"testing"
@@ -14,8 +15,10 @@ import (
 
 	"golang.org/x/text/encoding/charmap"
 
+	"github.com/uncleeugene/moread/charset"
 	"github.com/uncleeugene/moread/compose"
 	"github.com/uncleeugene/moread/config"
+	"github.com/uncleeugene/moread/search"
 	"github.com/uncleeugene/moread/store"
 	"github.com/uncleeugene/motoss/msgbase"
 	"github.com/uncleeugene/motoss/msgbase/sqlitebase"
@@ -34,6 +37,7 @@ type fixture struct {
 	srv     *httptest.Server
 	client  *http.Client
 	base    *sqlitebase.Base
+	idx     *search.Index
 	echoID  int64
 	netID   int64
 	origID  int64
@@ -112,7 +116,20 @@ func setup(t *testing.T) *fixture {
 	}
 	t.Cleanup(func() { st.Close() })
 	tpl, _ := compose.LoadTemplate("")
-	f.srv = httptest.NewServer(New(cfg, st, tpl, "test").Handler())
+	dec := func(b []byte, msgCS, areaCS string) string {
+		if msgCS == "" {
+			msgCS = areaCS
+		}
+		return charset.Decode(b, msgCS, cfg.Charset)
+	}
+	if f.idx, err = search.Open(filepath.Join(dir, "search.sqlite"), st, dec, cfg.Charset); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { f.idx.Close() })
+	if err := f.idx.Sync(); err != nil {
+		t.Fatal(err)
+	}
+	f.srv = httptest.NewServer(New(cfg, st, f.idx, tpl, "test").Handler())
 	t.Cleanup(f.srv.Close)
 	jar, _ := cookiejar.New(nil)
 	f.client = &http.Client{Jar: jar}
@@ -436,5 +453,93 @@ func TestEditNetmailFlags(t *testing.T) {
 	if m.Attr != compose.AttrLocal|compose.AttrPrivate|compose.AttrCrash || m.DestAddr != "2:5020/2" ||
 		!bytes.Contains(m.Text, []byte("\x01INTL 2:5020/2 2:5083/85\r")) {
 		t.Errorf("updated netmail: attr %x dest %q text %q", m.Attr, m.DestAddr, m.Text)
+	}
+}
+
+type searchResult struct {
+	Results []hitJSON
+	Words   []string
+}
+
+func (f *fixture) search(q string) []hitJSON {
+	f.t.Helper()
+	var r searchResult
+	if code := f.do("GET", "/api/search?q="+url.QueryEscape(q), nil, &r, false); code != 200 {
+		f.t.Fatalf("search %q: %d", q, code)
+	}
+	return r.Results
+}
+
+func TestSearch(t *testing.T) {
+	f := setup(t)
+	f.login()
+
+	// Cyrillic, by prefix and in any case; the result says where it is.
+	hits := f.search("моск")
+	if len(hits) != 1 || hits[0].ID != f.origID || hits[0].AreaTag != "RU.TEST" || hits[0].From != "Иван Петров" {
+		t.Fatalf("моск: %+v", hits)
+	}
+	if !strings.Contains(hits[0].Snippet, "Москве") {
+		t.Errorf("snippet: %q", hits[0].Snippet)
+	}
+	// Every word must match.
+	if hits := f.search("привет hello"); len(hits) != 0 {
+		t.Errorf("AND: %+v", hits)
+	}
+	// Latin look-alikes typed in a Russian word still find it.
+	if hits := f.search("пpивет"); len(hits) != 1 {
+		t.Errorf("look-alike p: %d hits", len(hits))
+	}
+	// Fields.
+	if hits := f.search("from:ivan"); len(hits) != 1 || hits[0].ID != f.netmail {
+		t.Errorf("from:ivan: %+v", hits)
+	}
+	if hits := f.search("subj:hello"); len(hits) != 0 {
+		t.Errorf("subj:hello found the body: %+v", hits)
+	}
+	// Kludges and SEEN-BY are not searched.
+	if hits := f.search("0badf00d"); len(hits) != 0 {
+		t.Errorf("found a kludge: %+v", hits)
+	}
+	// One area only.
+	var r searchResult
+	f.do("GET", "/api/search?q=hello&area="+itoa(f.echoID), nil, &r, false)
+	if len(r.Results) != 0 {
+		t.Errorf("area filter: %+v", r.Results)
+	}
+
+	// New mail, edits to unsent mail, and deletions reach the index.
+	var saved struct{ ID int64 }
+	req := saveRequest{AreaID: f.echoID, To: "All", Subject: "Арбуз", Body: "Спелый арбуз."}
+	f.do("POST", "/api/messages", req, &saved, true)
+	f.idx.Sync()
+	if hits := f.search("арбуз"); len(hits) != 1 || hits[0].ID != saved.ID || !hits[0].Unsent {
+		t.Fatalf("new message: %+v", hits)
+	}
+	req.Subject, req.Body = "Дыня", "Сладкая дыня."
+	f.do("PUT", "/api/messages/"+itoa(saved.ID), req, nil, true)
+	f.idx.Sync()
+	if hits := f.search("арбуз"); len(hits) != 0 {
+		t.Errorf("old text still found: %+v", hits)
+	}
+	if hits := f.search("дыня"); len(hits) != 1 {
+		t.Errorf("edited text not found: %+v", hits)
+	}
+	f.do("DELETE", "/api/messages/"+itoa(saved.ID), nil, nil, true)
+	f.idx.Sync()
+	if hits := f.search("дыня"); len(hits) != 0 {
+		t.Errorf("deleted message found: %+v", hits)
+	}
+	// A message removed behind moread's back (a purge) is not shown,
+	// even before the sweep drops it from the index.
+	if err := f.base.Delete(f.netmail); err != nil {
+		t.Fatal(err)
+	}
+	if hits := f.search("from:ivan"); len(hits) != 0 {
+		t.Errorf("purged message shown: %+v", hits)
+	}
+
+	if code := f.do("GET", "/api/search?q=%22%22", nil, nil, false); code != 400 {
+		t.Errorf("empty query: %d", code)
 	}
 }

@@ -26,6 +26,11 @@ what you write to motoss to send.
 - Keeps read marks and last-read positions in the base, per reader, as the
   spec says. With the same name as gossiped's username the two editors
   share them. Reading netmail addressed to you sets its Received bit.
+- Searches all areas at once: type in the filter box and press Enter.
+  Words match by their beginning and all must match; `"a phrase"`,
+  `from:`, `to:` and `subj:` narrow it down. Found words are marked in the
+  message. moread keeps its own full-text index for this, next to the
+  message base, and builds it on first start.
 - Keyboard first: ←/→ between messages, Space to read on, R to reply,
   N to reply by netmail, E for a new message, ? for all keys.
 - Two layouts: rows (the list above the message) and columns (areas, list

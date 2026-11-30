@@ -22,6 +22,7 @@ const state = {
     areaCursor: 0,  // keyboard position in the area list
     composing: null,
     dirty: false,
+    search: null,   // in search mode: { q, words, prevAreaId, limited, indexing }
 };
 
 // ---- API --------------------------------------------------------------------
@@ -217,9 +218,10 @@ function renderList() {
         num.append(document.createTextNode(String(i + 1)));
         const subj = el('span', 'c-subj');
         if (m.unsent) subj.append(el('span', 'tag-unsent', 'outbox'));
+        if (m.area_tag) subj.append(el('span', 'tag-area', m.area_tag));
         subj.append(document.createTextNode(m.subject));
         row.append(num, el('span', 'c-from', m.from), el('span', 'c-to', m.to), subj, el('span', 'c-date', fmtShort(m.date, m.tz)));
-        row.title = m.subject;
+        row.title = m.snippet ? `${m.subject}\n\n${m.snippet}` : m.subject;
         frag.append(row);
     }
     rows.replaceChildren(frag);
@@ -241,7 +243,9 @@ function ensureVisible(v) {
 
 async function openArea(id, opts = {}) {
     const data = await api(`/api/areas/${id}/messages`);
-    const changed = state.areaId !== id;
+    const wasSearch = !!state.search;
+    state.search = null;
+    const changed = state.areaId !== id || wasSearch;
     state.areaId = id;
     state.area = data.area;
     state.msgs = data.messages;
@@ -332,7 +336,7 @@ const URL_RE = /\b(https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?])/g;
 function appendLinked(parent, text) {
     let last = 0;
     for (const match of text.matchAll(URL_RE)) {
-        if (match.index > last) parent.append(document.createTextNode(text.slice(last, match.index)));
+        if (match.index > last) appendMarked(parent, text.slice(last, match.index));
         const a = el('a', null, match[0]);
         a.href = match[0];
         a.target = '_blank';
@@ -340,7 +344,7 @@ function appendLinked(parent, text) {
         parent.append(a);
         last = match.index + match[0].length;
     }
-    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+    if (last < text.length) appendMarked(parent, text.slice(last));
 }
 
 function renderMessage(m) {
@@ -415,7 +419,69 @@ async function gotoMessage(id) {
         v = state.view.findIndex((i) => state.msgs[i].id === id);
     }
     if (v >= 0) return select(v);
-    toast('That message is not in this area.');
+    // In another area (or a search result list): open that area at it.
+    try {
+        const m = await api(`/api/messages/${id}`);
+        await openArea(m.area_id, { selectId: id });
+    } catch (e) {
+        toast(e.status === 404 ? 'That message is no longer in the base.' : e.message, true);
+    }
+}
+
+// ---- Search across all areas ---------------------------------------------------
+
+async function runSearch(q) {
+    if (!state.me.search) { toast('Search is turned off on this server.'); return; }
+    const r = await api(`/api/search?q=${encodeURIComponent(q)}`);
+    const prevAreaId = state.search ? state.search.prevAreaId : state.areaId;
+    state.search = { q, words: r.words, prevAreaId, limited: r.limited, indexing: r.indexing };
+    state.areaId = 0;
+    state.area = { id: 0, tag: 'Search', description: '', last_id: 0 };
+    state.msgs = r.results;
+    state.filter = '';
+    applyFilter();
+    renderAreas();
+    const n = `${r.results.length}${r.limited ? '+' : ''}`;
+    $('#crumb-area').textContent = 'Search';
+    $('#crumb-desc').textContent = `${n} found for ${q}${r.indexing ? ' (the index is still being built)' : ''}`;
+    $('#list').scrollTop = 0;
+    if (state.view.length) {
+        await select(0);
+    } else {
+        state.sel = -1;
+        state.msg = null;
+        renderList();
+        showEmptyView();
+        toast('Nothing found.');
+    }
+    $('#list').focus();
+    updateStatus();
+}
+
+function exitSearch() {
+    if (!state.search) return;
+    const prev = state.search.prevAreaId;
+    $('#filter').value = '';
+    run(() => (prev ? openArea(prev) : start()));
+}
+
+// appendMarked adds text, marking the searched words where they begin a
+// word, as the search matched them.
+function appendMarked(parent, text) {
+    const words = state.search && state.search.words;
+    if (!words || !words.length) { parent.append(document.createTextNode(text)); return; }
+    if (!appendMarked.re || appendMarked.words !== words) {
+        const esc = words.map((w) => w.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
+        appendMarked.re = new RegExp(`(?<![\\p{L}\\p{N}])(?:${esc.join('|')})`, 'giu');
+        appendMarked.words = words;
+    }
+    let last = 0;
+    for (const m of text.matchAll(appendMarked.re)) {
+        if (m.index > last) parent.append(document.createTextNode(text.slice(last, m.index)));
+        parent.append(el('mark', null, m[0]));
+        last = m.index + m[0].length;
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
 }
 
 // ---- Actions on a message -------------------------------------------------------
@@ -542,7 +608,12 @@ async function openCompose(mode, opts = {}) {
         q.set('orig', state.msg.id);
     }
     if (opts.netmail) q.set('netmail', '1');
-    else if (opts.areaId || state.areaId) q.set('area', opts.areaId || state.areaId);
+    else {
+        // In search results there is no current area: use the shown
+        // message's, else the first you can write in.
+        const areaId = opts.areaId || state.areaId || (state.msg && state.msg.area_id) || (writableAreas()[0] || {}).id;
+        if (areaId) q.set('area', areaId);
+    }
 
     // An area you cannot write in (bad, dupe, read-only): start in netmail
     // for a reply, or in the first writable area.
@@ -761,7 +832,14 @@ document.addEventListener('keydown', (e) => {
         return;
     }
     if (inField(e.target)) {
-        if (e.key === 'Escape' || (e.target.id === 'filter' && e.key === 'Enter')) {
+        if (e.target.id === 'filter' && e.key === 'Enter') {
+            e.preventDefault();
+            const q = e.target.value.trim();
+            if (q) run(() => runSearch(q));
+            else if (state.search) exitSearch();
+            return;
+        }
+        if (e.key === 'Escape') {
             e.preventDefault();
             e.target.blur();
             $('#list').focus();
@@ -814,6 +892,7 @@ document.addEventListener('keydown', (e) => {
         case 'c': if (state.msg && state.msg.replies.length) gotoMessage(state.msg.replies[0]); break;
         case 'p': case 'P': if (state.msg && state.msg.reply_to) gotoMessage(state.msg.reply_to); break;
         case 'v': case 'V': toggleKludges(); break;
+        case 'Escape': if (state.search) exitSearch(); else handled = false; break;
         case 'l': case 'L': {
             const order = ['auto', 'rows', 'columns'];
             const next = order[(order.indexOf(layoutPref()) + 1) % order.length];
@@ -839,6 +918,7 @@ function scrollAreaCursor() {
 $('#areas').addEventListener('blur', () => renderAreas());
 
 $('#filter').addEventListener('input', () => {
+    if (state.search) return; // in search results, Enter searches again
     state.filter = $('#filter').value;
     const keepId = state.msg && state.msg.id;
     applyFilter();

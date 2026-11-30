@@ -144,7 +144,7 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
 .crumb { display: flex; gap: 10px; align-items: baseline; min-width: 0; margin-left: 12px; }
 #crumb-area { font: 600 14px var(--mono); }
 #crumb-desc { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-size: 13px; }
-.filter { width: 220px; }
+.filter { width: 280px; }
 .theme { padding: 4px 6px; }
 .mobile-only { display: none; }
 
@@ -206,6 +206,12 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
     font: 600 10px var(--ui-font); color: var(--accent); border: 1px solid currentColor;
     border-radius: 4px; padding: 0 4px; margin-right: 6px;
 }
+.row .tag-area {
+    font: 600 10px var(--mono); color: var(--text-2); border: 1px solid var(--border);
+    border-radius: 4px; padding: 0 4px; margin-right: 6px;
+}
+.body mark { background: var(--mark); color: #000; border-radius: 2px; }
+.help code { font: 12px var(--mono); }
 .row .c-date, .list-head .c-date { text-align: right; font-variant-numeric: tabular-nums; }
 .row .indent { color: var(--text-2); }
 .splitter { background: var(--border); cursor: row-resize; touch-action: none; }

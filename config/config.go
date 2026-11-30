@@ -59,6 +59,11 @@ type Config struct {
 	// over HTTPS (behind a reverse proxy).
 	SecureCookie bool `yaml:"secure_cookie"`
 
+	// SearchIndex is moread's own full-text index (default:
+	// moread-search.sqlite next to the message base); "off" turns search
+	// off.
+	SearchIndex string `yaml:"search_index"`
+
 	// ScanCommand is run after a message is saved, for instance
 	// ["motoss", "-c", "/etc/ftn/motoss.yaml", "scan"], so that it goes out
 	// at once. Optional.
@@ -90,6 +95,13 @@ func Load(path string) (*Config, error) {
 	c.MessageBase = abs(c.MessageBase)
 	c.NodelistIndex = abs(c.NodelistIndex)
 	c.Template = abs(c.Template)
+	switch c.SearchIndex {
+	case "off":
+	case "":
+		c.SearchIndex = filepath.Join(filepath.Dir(c.MessageBase), "moread-search.sqlite")
+	default:
+		c.SearchIndex = abs(c.SearchIndex)
+	}
 
 	if c.Listen == "" {
 		c.Listen = "127.0.0.1:8090"

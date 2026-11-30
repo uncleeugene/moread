@@ -12,6 +12,7 @@ import (
 
 	"github.com/uncleeugene/moread/charset"
 	"github.com/uncleeugene/moread/compose"
+	"github.com/uncleeugene/moread/search"
 	"github.com/uncleeugene/moread/store"
 	"github.com/uncleeugene/motoss/ftn"
 	"github.com/uncleeugene/motoss/msgbase"
@@ -108,6 +109,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"version":   s.version,
 		"nodelist":  s.st.HasNodelist(),
 		"scan":      len(s.cfg.ScanCommand) > 0,
+		"search":    s.idx != nil,
 	})
 }
 
@@ -784,6 +786,69 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 		d.Origin = s.cfg.Origin
 	}
 	writeJSON(w, d)
+}
+
+// ---- search -------------------------------------------------------------------
+
+type hitJSON struct {
+	rowJSON
+	AreaID  int64  `json:"area_id"`
+	AreaTag string `json:"area_tag"`
+	Snippet string `json:"snippet"`
+}
+
+func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
+	if s.idx == nil {
+		httpError(w, http.StatusNotFound, "search is off")
+		return
+	}
+	q := r.URL.Query()
+	areaID, _ := strconv.ParseInt(q.Get("area"), 10, 64)
+	limit := 300
+	hits, err := s.idx.Search(q.Get("q"), areaID, limit)
+	if errors.Is(err, search.ErrEmpty) {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	ids := make([]int64, len(hits))
+	snippets := map[int64]string{}
+	for i, h := range hits {
+		ids[i] = h.ID
+		snippets[h.ID] = h.Snippet
+	}
+	rows, err := s.st.Found(ids)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	out := make([]hitJSON, 0, len(rows))
+	for _, m := range rows {
+		name := m.Charset
+		if name == "" {
+			name = m.AreaCharset
+		}
+		dec := func(b []byte) string { return charset.Decode(b, name, s.cfg.Charset) }
+		out = append(out, hitJSON{
+			rowJSON: rowJSON{
+				ID: m.ID, From: dec(m.From), To: dec(m.To), Subject: dec(m.Subject),
+				Date: unix(m.WrittenAt), TZ: m.TZOffset,
+				Read: m.Flags&msgbase.FlagRead != 0, Marked: m.Flags&msgbase.FlagMarked != 0,
+				ReplyTo: m.ReplyToID, Unsent: m.State == msgbase.LocalNew, Attr: m.Attr,
+			},
+			AreaID: m.AreaID, AreaTag: m.AreaTag, Snippet: snippets[m.ID],
+		})
+	}
+	_, words := search.Parse(q.Get("q"))
+	writeJSON(w, map[string]any{
+		"results":  out,
+		"words":    words,
+		"limited":  len(hits) == limit,
+		"indexing": !s.idx.Ready(),
+	})
 }
 
 // ---- nodelist -------------------------------------------------------------------

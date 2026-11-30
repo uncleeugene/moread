@@ -18,8 +18,10 @@ import (
 
 	"golang.org/x/term"
 
+	"github.com/uncleeugene/moread/charset"
 	"github.com/uncleeugene/moread/compose"
 	"github.com/uncleeugene/moread/config"
+	"github.com/uncleeugene/moread/search"
 	"github.com/uncleeugene/moread/store"
 	"github.com/uncleeugene/moread/web"
 )
@@ -85,9 +87,27 @@ func serve(cfgPath string) error {
 	}
 	defer st.Close()
 
+	var idx *search.Index
+	if cfg.SearchIndex != "off" {
+		dec := func(b []byte, msgCS, areaCS string) string {
+			name := msgCS
+			if name == "" {
+				name = areaCS
+			}
+			return charset.Decode(b, name, cfg.Charset)
+		}
+		if idx, err = search.Open(cfg.SearchIndex, st, dec, cfg.Charset); err != nil {
+			// Reading and writing work without it.
+			log.Printf("search is off: %v", err)
+			idx = nil
+		} else {
+			defer idx.Close()
+		}
+	}
+
 	srv := &http.Server{
 		Addr:              cfg.Listen,
-		Handler:           web.New(cfg, st, tpl, Version).Handler(),
+		Handler:           web.New(cfg, st, idx, tpl, Version).Handler(),
 		ReadHeaderTimeout: 10 * time.Second,
 		ReadTimeout:       30 * time.Second,
 		WriteTimeout:      60 * time.Second,
@@ -95,6 +115,9 @@ func serve(cfgPath string) error {
 	}
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
+	if idx != nil {
+		go idx.Run(ctx.Done())
+	}
 	go func() {
 		<-ctx.Done()
 		sctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
