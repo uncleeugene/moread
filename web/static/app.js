@@ -1020,8 +1020,9 @@ document.addEventListener('keydown', (e) => {
         case 'ArrowUp': body.scrollBy(0, -40); break;
         case 'PageDown': body.scrollBy(0, page); break;
         case 'PageUp': body.scrollBy(0, -page); break;
-        case 'Home': select(0); break;
-        case 'End': select(state.view.length - 1); break;
+        // < and > as well: a MacBook keyboard has no Home and End keys.
+        case 'Home': case '<': select(0); break;
+        case 'End': case '>': select(state.view.length - 1); break;
         case ' ':
             if (!$('#view').hidden && body.scrollTop + body.clientHeight < body.scrollHeight - 4) body.scrollBy(0, page);
             else nextUnread();
