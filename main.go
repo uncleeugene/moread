@@ -27,7 +27,7 @@ import (
 )
 
 // Version is set at build time with -ldflags "-X main.Version=...".
-var Version = "0.2.0"
+var Version = "0.2.1"
 
 func usage() {
 	fmt.Fprintf(os.Stderr, `moread %s: a web reader and editor for the motoss message base
