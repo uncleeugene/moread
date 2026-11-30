@@ -55,17 +55,19 @@
     --kludge: #6c747e; --tear: #8b939c; --origin: #8b939c; --body: #e1e4e8;
     --head-label: #6c747e; --addr: #98a0a9; --ruler: rgba(75, 142, 240, .12);
 }
-/* GoldED: the blue screen of an evening on the BBS. */
+/* GoldED: the 16-colour text screen, after gossiped's default scheme:
+   silver on black, quotes in bright yellow, white on navy for the selection
+   and the status bar, blue and red frames. */
 :root[data-theme="golded"] {
     color-scheme: dark;
-    --page: #000080; --surface: #0000aa; --surface-2: #00007a; --hover: #0000c8;
-    --sel: #00aaaa; --sel-text: #000000;
-    --text: #aaaaaa; --text-2: #55ffff; --border: #5555ff;
-    --accent: #00aaaa; --accent-text: #000000; --danger: #ff5555;
-    --unread: #ffffff; --badge: #aaaa00; --badge-text: #000000; --mark: #ffff55;
-    --q1: #ffff55; --q2: #55ffff; --q3: #55ff55; --q4: #ff55ff;
-    --kludge: #5555ff; --tear: #ffffff; --origin: #ffffff; --body: #aaaaaa;
-    --head-label: #55ffff; --addr: #55ff55; --ruler: rgba(85, 255, 255, .08);
+    --page: #000000; --surface: #000000; --surface-2: #000000; --hover: #1a1a1a;
+    --sel: #0000aa; --sel-text: #ffffff;
+    --text: #aaaaaa; --text-2: #aaaaaa; --border: #0000aa;
+    --accent: #ffff55; --accent-text: #000000; --danger: #ff5555;
+    --unread: #ffffff; --badge: #0000aa; --badge-text: #ffffff; --mark: #ffff55;
+    --q1: #ffff55; --q2: #ffff55; --q3: #ffff55; --q4: #ffff55;
+    --kludge: #808080; --tear: #ffffff; --origin: #ffffff; --body: #aaaaaa;
+    --head-label: #ffffff; --addr: #aaaaaa; --ruler: rgba(85, 85, 255, .25);
     --ui-font: var(--mono);
     --head-font: var(--mono);
     --radius: 0;
@@ -297,14 +299,31 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
     font: 12px var(--mono); background: var(--surface-2); border-top: 1px solid var(--border); color: var(--text-2);
     white-space: nowrap; overflow: hidden;
 }
-:root[data-theme="golded"] .statusbar { background: #00aaaa; color: #000; }
-:root[data-theme="golded"] .statusbar .muted { color: #000; }
-:root[data-theme="golded"] .topbar, :root[data-theme="golded"] .msg-head { background: #0000aa; }
+:root[data-theme="golded"] .statusbar { background: #0000aa; color: #ffffff; font-weight: 700; border-top: 0; }
+:root[data-theme="golded"] .statusbar .muted { color: #ffffff; }
+:root[data-theme="golded"] .topbar { border-bottom: 1px solid #0000aa; }
+:root[data-theme="golded"] .sidebar { border-right: 1px solid #0000aa; }          /* area list: blue */
+:root[data-theme="golded"] .list-pane { box-shadow: inset 0 0 0 1px #aa0000; }    /* message list: red */
+:root[data-theme="golded"] .splitter { background: #aa0000; }
+:root[data-theme="golded"] .msg-head { border-bottom: 1px solid #5555ff; }        /* header: bright blue */
+:root[data-theme="golded"] .list-head,
+:root[data-theme="golded"] .area-group,
+:root[data-theme="golded"] .compose-title,
+:root[data-theme="golded"] .help h2,
+:root[data-theme="golded"] #crumb-area,
+:root[data-theme="golded"] .wordmark { color: #ffff55; font-weight: 700; }
 :root[data-theme="golded"] .hdr .name, :root[data-theme="golded"] .hdr .subj { color: #ffffff; }
-:root[data-theme="golded"] .list-head { background: #00007a; color: #ffff55; }
-:root[data-theme="golded"] .wordmark { color: #ffff55; }
-:root[data-theme="golded"] input, :root[data-theme="golded"] select, :root[data-theme="golded"] textarea { background: #000080; color: #ffffff; }
-:root[data-theme="golded"] .editor { background: #0000aa; color: #ffffff; }
+:root[data-theme="golded"] .row.sel, :root[data-theme="golded"] .area.sel { font-weight: 700; }
+:root[data-theme="golded"] .body .quote, :root[data-theme="golded"] .body .tearline,
+:root[data-theme="golded"] .body .origin { font-weight: 700; }
+:root[data-theme="golded"] .cursor { color: #aaaaaa; }
+:root[data-theme="golded"] .btn { background: #000000; border-color: #0000aa; }
+:root[data-theme="golded"] .btn:hover { background: #0000aa; color: #ffffff; }
+:root[data-theme="golded"] .btn.primary { background: #0000aa; border-color: #0000aa; color: #ffffff; }
+:root[data-theme="golded"] input, :root[data-theme="golded"] select, :root[data-theme="golded"] textarea { background: #000000; color: #ffffff; border-color: #0000aa; }
+:root[data-theme="golded"] input:focus, :root[data-theme="golded"] select:focus { outline-color: #5555ff; }
+:root[data-theme="golded"] .editor { background: #000000; color: #aaaaaa; }
+:root[data-theme="golded"] .toast { background: #0000aa; color: #ffffff; }
 
 /* ---- Help and toast ------------------------------------------------------ */
 .help {

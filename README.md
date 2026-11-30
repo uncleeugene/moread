@@ -28,7 +28,8 @@ what you write to motoss to send.
   share them. Reading netmail addressed to you sets its Received bit.
 - Keyboard first: ←/→ between messages, Space to read on, R to reply,
   N to reply by netmail, E for a new message, ? for all keys.
-- Light, dark and GoldED (blue screen) themes.
+- Light, dark and GoldED themes; the GoldED one follows gossiped's colours
+  (silver on black, yellow quotes, a navy status bar).
 
 ## How mail goes out
 
@@ -64,3 +65,7 @@ the page as text.
 
 moread speaks plain HTTP. To reach it from anywhere but the machine itself,
 put a reverse proxy with HTTPS in front of it and set `secure_cookie: true`.
+
+## License
+
+MIT, see [LICENSE](LICENSE).
