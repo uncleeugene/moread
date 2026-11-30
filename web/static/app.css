@@ -206,6 +206,14 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
     font: 600 10px var(--ui-font); color: var(--accent); border: 1px solid currentColor;
     border-radius: 4px; padding: 0 4px; margin-right: 6px;
 }
+.row .tree, .row .tw {
+    font: 400 14px/1 var(--mono); color: var(--text-2); white-space: pre;
+}
+.row .tw { cursor: pointer; font-size: 16px; }
+.row .tw:hover { color: var(--accent); }
+.row .tcount { font: 400 11px var(--ui-font); color: var(--text-2); margin-left: 8px; }
+.row.sel .tree, .row.sel .tw, .row.sel .tcount { color: inherit; }
+#btn-threads[aria-pressed="true"] { border-color: var(--accent); color: var(--accent); }
 .row .tag-area {
     font: 600 10px var(--mono); color: var(--text-2); border: 1px solid var(--border);
     border-radius: 4px; padding: 0 4px; margin-right: 6px;

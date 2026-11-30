@@ -23,6 +23,9 @@ const state = {
     composing: null,
     dirty: false,
     search: null,   // in search mode: { q, words, prevAreaId, limited, indexing }
+    threaded: localStorage.getItem('moread-threads') === '1',
+    tree: null,     // in thread view: for each view position, how to draw it
+    collapsed: new Set(), // ids of the first messages of collapsed threads
 };
 
 // ---- API --------------------------------------------------------------------
@@ -188,15 +191,135 @@ function areaById(id) { return state.areas.find((a) => a.id === id); }
 
 function applyFilter() {
     const f = state.filter.trim().toLowerCase();
-    state.view = [];
+    const idx = [];
     state.msgs.forEach((m, i) => {
         if (!f || m.from.toLowerCase().includes(f) || m.to.toLowerCase().includes(f) || m.subject.toLowerCase().includes(f)) {
-            state.view.push(i);
+            idx.push(i);
         }
     });
+    if (threadsOn()) {
+        buildThreads(idx);
+    } else {
+        state.view = idx;
+        state.tree = null;
+    }
     $('#list-empty').hidden = state.view.length > 0;
     $('#list-spacer').style.height = `${state.view.length * ROW_H}px`;
 }
+
+// ---- Threads ------------------------------------------------------------------
+
+function threadsOn() { return state.threaded && !state.search; }
+
+const MAX_DEPTH = 12; // deeper replies are drawn at this depth
+
+// buildThreads puts the messages (indexes into msgs, in id order) into
+// thread order: each reply under the one it answers, threads ordered by
+// their newest message, newest last. A reply whose original is not in the
+// list starts a thread of its own; so does a message in a REPLY loop.
+function buildThreads(idx) {
+    const msgs = state.msgs;
+    const pos = new Map();
+    for (const i of idx) pos.set(msgs[i].id, i);
+    const kids = new Map();
+    const parent = new Map();
+    for (const i of idx) {
+        const p = msgs[i].reply_to ? pos.get(msgs[i].reply_to) : undefined;
+        if (p !== undefined && p !== i) {
+            if (!kids.has(p)) kids.set(p, []);
+            kids.get(p).push(i);
+            parent.set(i, p);
+        }
+    }
+    // Roots: no parent here, or caught in a loop (walking up never ends).
+    const rootOf = new Map();
+    const roots = [];
+    for (const i of idx) {
+        let r = i;
+        const seen = new Set([i]);
+        while (parent.has(r) && !seen.has(parent.get(r))) {
+            r = parent.get(r);
+            seen.add(r);
+        }
+        if (parent.has(r)) parent.delete(r); // a loop: cut it here
+        rootOf.set(i, r);
+    }
+    for (const i of idx) if (rootOf.get(i) === i) roots.push(i);
+
+    // Each thread's size, unread count and newest message.
+    const info = new Map();
+    for (const r of roots) info.set(r, { newest: r, size: 0, unread: 0 });
+    for (const i of idx) {
+        const t = info.get(rootOf.get(i));
+        t.size++;
+        if (!msgs[i].read) t.unread++;
+        if (i > t.newest) t.newest = i;
+    }
+    roots.sort((a, b) => info.get(a).newest - info.get(b).newest || a - b);
+
+    state.view = [];
+    state.tree = [];
+    for (const r of roots) {
+        const t = info.get(r);
+        const collapsed = state.collapsed.has(msgs[r].id) && t.size > 1;
+        // Depth-first, children in id order; guides[k] tells whether
+        // level k still has siblings below (draw │).
+        const stack = [{ i: r, depth: 0, guides: [], last: true }];
+        while (stack.length) {
+            const n = stack.pop();
+            let prefix = '';
+            if (n.depth > 0) {
+                const g = n.guides.slice(1).map((more) => (more ? '│ ' : '  '));
+                prefix = (g.length > MAX_DEPTH - 1 ? '· ' + g.slice(-(MAX_DEPTH - 2)).join('') : g.join('')) + (n.last ? '└ ' : '├ ');
+            }
+            state.view.push(n.i);
+            state.tree.push({
+                prefix, root: n.depth === 0, rootId: msgs[r].id,
+                size: t.size, unread: t.unread, collapsed,
+            });
+            if (collapsed) break;
+            // Children still linked here (a cut loop edge is not).
+            const live = (kids.get(n.i) || []).filter((c) => parent.get(c) === n.i);
+            for (let k = live.length - 1; k >= 0; k--) {
+                stack.push({ i: live[k], depth: n.depth + 1, guides: [...n.guides, !n.last], last: k === live.length - 1 });
+            }
+        }
+    }
+}
+
+// relist rebuilds the list keeping the shown message selected.
+function relist() {
+    const id = state.msg && state.msg.id;
+    applyFilter();
+    state.sel = state.view.findIndex((i) => state.msgs[i].id === id);
+    if (state.sel >= 0) ensureVisible(state.sel);
+    renderList();
+    updateStatus();
+}
+
+function setThreads(on) {
+    state.threaded = on;
+    localStorage.setItem('moread-threads', on ? '1' : '0');
+    $('#btn-threads').setAttribute('aria-pressed', String(on));
+    relist();
+}
+
+function toggleThread(rootId) {
+    if (!threadsOn()) return;
+    if (state.collapsed.has(rootId)) state.collapsed.delete(rootId);
+    else state.collapsed.add(rootId);
+    // Collapsing the thread you are in moves you to its first message.
+    const cur = state.sel >= 0 && state.tree[state.sel];
+    if (cur && cur.rootId === rootId && state.collapsed.has(rootId) && state.msg && state.msg.id !== rootId) {
+        applyFilter();
+        const v = state.view.findIndex((i) => state.msgs[i].id === rootId);
+        if (v >= 0) { select(v); return; }
+    }
+    relist();
+}
+
+$('#btn-threads').setAttribute('aria-pressed', String(state.threaded));
+$('#btn-threads').addEventListener('click', () => { setThreads(!state.threaded); $('#btn-threads').blur(); });
 
 function renderList() {
     const list = $('#list');
@@ -218,8 +341,24 @@ function renderList() {
         num.append(document.createTextNode(String(i + 1)));
         const subj = el('span', 'c-subj');
         if (m.unsent) subj.append(el('span', 'tag-unsent', 'outbox'));
+        const t = state.tree && state.tree[v];
+        if (t) {
+            if (t.prefix) subj.append(el('span', 'tree', t.prefix));
+            if (t.root && t.size > 1) {
+                const tw = el('span', 'tw', t.collapsed ? '▸ ' : '▾ ');
+                tw.dataset.root = t.rootId;
+                tw.title = t.collapsed ? 'Expand the thread (X)' : 'Collapse the thread (X)';
+                subj.append(tw);
+            } else if (t.root) {
+                subj.append(el('span', 'tree', '  '));
+            }
+        }
+        if (m.unsent) subj.append(el('span', 'tag-unsent', 'outbox'));
         if (m.area_tag) subj.append(el('span', 'tag-area', m.area_tag));
         subj.append(document.createTextNode(m.subject));
+        if (t && t.collapsed) {
+            subj.append(el('span', 'tcount', `${t.size} messages${t.unread ? `, ${t.unread} unread` : ''}`));
+        }
         row.append(num, el('span', 'c-from', m.from), el('span', 'c-to', m.to), subj, el('span', 'c-date', fmtShort(m.date, m.tz)));
         row.title = m.snippet ? `${m.subject}\n\n${m.snippet}` : m.subject;
         frag.append(row);
@@ -230,6 +369,8 @@ function renderList() {
 $('#list').addEventListener('scroll', () => requestAnimationFrame(renderList));
 window.addEventListener('resize', () => renderList());
 $('#list-rows').addEventListener('click', (e) => {
+    const tw = e.target.closest('.tw');
+    if (tw) { toggleThread(Number(tw.dataset.root)); return; }
     const row = e.target.closest('.row');
     if (row) select(Number(row.dataset.v));
 });
@@ -257,6 +398,7 @@ async function openArea(id, opts = {}) {
     renderAreas();
     $('#crumb-area').textContent = data.area.tag;
     $('#crumb-desc').textContent = data.area.description || '';
+    if (changed) state.collapsed.clear();
     if (changed && !opts.keepFilter) {
         state.filter = '';
         $('#filter').value = '';
@@ -415,6 +557,11 @@ async function gotoMessage(id) {
     if (v < 0 && state.filter) {
         state.filter = '';
         $('#filter').value = '';
+        applyFilter();
+        v = state.view.findIndex((i) => state.msgs[i].id === id);
+    }
+    if (v < 0 && state.collapsed.size && state.msgs.some((m) => m.id === id)) {
+        state.collapsed.clear();
         applyFilter();
         v = state.view.findIndex((i) => state.msgs[i].id === id);
     }
@@ -893,6 +1040,10 @@ document.addEventListener('keydown', (e) => {
         case 'p': case 'P': if (state.msg && state.msg.reply_to) gotoMessage(state.msg.reply_to); break;
         case 'v': case 'V': toggleKludges(); break;
         case 'Escape': if (state.search) exitSearch(); else handled = false; break;
+        case 't': case 'T': setThreads(!state.threaded); toast(state.threaded ? 'Threads' : 'Flat list'); break;
+        case 'x': case 'X':
+            if (threadsOn() && state.sel >= 0) toggleThread(state.tree[state.sel].rootId);
+            break;
         case 'l': case 'L': {
             const order = ['auto', 'rows', 'columns'];
             const next = order[(order.indexOf(layoutPref()) + 1) % order.length];

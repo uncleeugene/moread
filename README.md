@@ -17,7 +17,10 @@ what you write to motoss to send.
   origin, and on request the kludges, SEEN-BY and PATH. Text is decoded from
   the message's CHRS, the area's default charset or your configured one, and
   CP866's "Н" (0x8D) is never dropped.
-- Threads: from a message to the one it answers, and to its replies.
+- Threads: from a message to the one it answers, and to its replies. The
+  thread view (T) puts every reply under the message it answers, drawn
+  with box-drawing lines; threads are ordered by their newest message and
+  can be collapsed (X).
 - Writes messages as GoldED does: a template (gossiped's `.tpl` works),
   quotes with initials (` EE> `, ` AB>> `), MSGID and REPLY, CHRS, TZUTC,
   tearline and origin. Netmail gets INTL, FMPT and TOPT, and the Pvt, Crash,
