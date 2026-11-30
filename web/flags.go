@@ -9,8 +9,13 @@ import (
 	"os"
 	"sync"
 	"time"
+
+	"github.com/uncleeugene/moread/store"
 )
 
+// moread learns of new mail by watching the message base it shares with
+// the tosser (watchBase); a new-mail flag is an optional extra.
+//
 // Flag files connect moread with whatever runs the tosser, in the old
 // semaphore way. moread creates the poke flag to ask for a toss and scan
 // (on logout, on request, and after a save if configured); the scheduler
@@ -136,11 +141,15 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 // ---- Watching for new mail ---------------------------------------------------
 
 // Run does the server's background work until ctx ends: watching the
-// new-mail flag.
+// message base for new mail, and the new-mail flag if one is set.
 func (s *Server) Run(ctx context.Context) {
-	if s.cfg.Flags.NewMail == "" {
-		return
+	if s.cfg.Flags.NewMail != "" {
+		go s.watchFlag(ctx)
 	}
+	s.watchBase(ctx)
+}
+
+func (s *Server) watchFlag(ctx context.Context) {
 	t := time.NewTicker(s.flagEvery)
 	defer t.Stop()
 	var last time.Time
@@ -152,6 +161,58 @@ func (s *Server) Run(ctx context.Context) {
 		case <-t.C:
 		}
 	}
+}
+
+// watchBase notices mail the tosser stores, without any flag: the base
+// is shared, and SQLite tells when another program has written to it.
+func (s *Server) watchBase(ctx context.Context) {
+	w, err := s.st.NewWatcher(ctx)
+	if err != nil {
+		log.Printf("watching the message base: %v", err)
+		return
+	}
+	defer w.Close()
+	newest, err := s.st.NewestReceived()
+	if err != nil {
+		log.Printf("watching the message base: %v", err)
+	}
+	t := time.NewTicker(s.baseEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+		newest = s.checkBase(ctx, w, newest)
+	}
+}
+
+// checkBase looks for new mail if the base changed since the last look,
+// and returns the newest received message's id. Your own writing and
+// reading change the base too, but bring no received mail.
+func (s *Server) checkBase(ctx context.Context, w *store.Watcher, newest int64) int64 {
+	changed, err := w.Changed(ctx)
+	if err != nil || !changed {
+		return newest
+	}
+	n, err := s.st.NewestReceived()
+	if err != nil || n <= newest {
+		return newest
+	}
+	s.mailArrived("message base")
+	return n
+}
+
+// mailArrived makes new mail searchable at once and tells the open pages.
+func (s *Server) mailArrived(how string) {
+	if s.idx != nil {
+		if err := s.idx.Sync(); err != nil {
+			log.Printf("search index: %v", err)
+		}
+	}
+	log.Printf("new mail (%s)", how)
+	s.events.publish("mail")
 }
 
 // checkNewMail reacts to the new-mail flag if it is there and newer than
@@ -169,12 +230,6 @@ func (s *Server) checkNewMail(last time.Time) time.Time {
 			log.Printf("new-mail flag: %v", err)
 		}
 	}
-	if s.idx != nil {
-		if err := s.idx.Sync(); err != nil {
-			log.Printf("search index: %v", err)
-		}
-	}
-	log.Printf("new mail (flag %s)", path)
-	s.events.publish("mail")
+	s.mailArrived("flag " + path)
 	return fi.ModTime()
 }

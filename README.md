@@ -47,20 +47,23 @@ moread never writes packets. It stores what you write in the message base
 with `state = 'local'` (message base spec, Section 8.2), and the next
 `motoss scan` exports it.
 
-moread talks to whatever runs the tosser through semaphore files, as
-FidoNet programs always have (`flags` in `moread.yaml`):
+**New mail** needs no setup: moread watches the message base it shares
+with motoss. When motoss stores mail, moread notices within a couple of
+seconds, makes it searchable and tells every open page, which refreshes
+and says how many messages came.
 
-- **Poke flag.** moread creates it to ask for a toss and scan: when you log
-  out, when you press **⇅ Toss** (Shift+S), and, if you like, after every
-  message you save. The scheduler removes it and runs motoss.
-- **New-mail flag.** moread watches it. When it appears, moread updates its
-  search index, tells every open page (which refreshes at once and says how
-  many messages came), and removes it.
+**Asking for a toss.** moread creates a semaphore file, the **poke flag**
+(`flags.poke` in `moread.yaml`), when you log out, when you press
+**⇅ Toss** (Shift+S), and, if you like, after every message you save.
+Whatever runs motoss removes it and runs `motoss scan`:
 
-`contrib/toss-on-poke.sh` connects the two for momail's scheduler: run it
-`@every 1m`; it tosses when poked and raises the new-mail flag afterwards.
-The same `touch` in a momail trigger after a session announces mail that
-arrived from a link.
+- momail can watch it itself, with a `semaphores` entry in its
+  configuration (momail newer than 0.3.0-alpha);
+- or run `contrib/toss-on-poke.sh` every minute from any scheduler.
+
+A **new-mail flag** (`flags.new_mail`) is still watched if you set one, for
+setups where moread cannot see the base change (it then also refreshes the
+pages), but it is not needed.
 
 Without flags, schedule `motoss toss scan` yourself; or, when motoss runs
 in the same container as moread, set `scan_command` and moread starts it

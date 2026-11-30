@@ -3,6 +3,7 @@ package web
 import (
 	"bufio"
 	"bytes"
+	"context"
 	"encoding/json"
 	"io"
 	"net/http"
@@ -701,4 +702,94 @@ func TestNewMailFlag(t *testing.T) {
 	os.Chtimes(flag, later, later)
 	f.app.checkNewMail(last)
 	waitEvent(true)
+}
+
+// listen subscribes to the event stream as a page does, and returns a
+// function that waits for the next event: want says whether one should
+// come.
+func (f *fixture) listen() func(want bool) {
+	f.t.Helper()
+	req, _ := http.NewRequest("GET", f.srv.URL+"/api/events", nil)
+	resp, err := f.client.Do(req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { resp.Body.Close() })
+	events := make(chan string, 10)
+	go func() {
+		sc := bufio.NewScanner(resp.Body)
+		for sc.Scan() {
+			if strings.HasPrefix(sc.Text(), "event: ") {
+				events <- strings.TrimPrefix(sc.Text(), "event: ")
+			}
+		}
+		close(events)
+	}()
+	for i := 0; i < 100 && len(f.app.events.subs) == 0; i++ {
+		time.Sleep(10 * time.Millisecond)
+	}
+	return func(want bool) {
+		f.t.Helper()
+		select {
+		case ev, ok := <-events:
+			if !want || !ok || ev != "mail" {
+				f.t.Fatalf("event %q (stream open %v), want one: %v", ev, ok, want)
+			}
+		case <-time.After(500 * time.Millisecond):
+			if want {
+				f.t.Fatal("no event")
+			}
+		}
+	}
+}
+
+func TestWatchBase(t *testing.T) {
+	f := setup(t)
+	f.login()
+	wait := f.listen()
+	ctx := context.Background()
+
+	w, err := f.app.st.NewWatcher(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer w.Close()
+	newest, _ := f.app.st.NewestReceived()
+
+	// Nothing happened.
+	newest = f.app.checkBase(ctx, w, newest)
+	wait(false)
+
+	// Writing and reading change the base, but bring no mail.
+	f.do("POST", "/api/messages", saveRequest{AreaID: f.echoID, To: "All", Subject: "mine", Body: "x"}, nil, true)
+	f.do("POST", "/api/messages/"+itoa(f.origID)+"/read", nil, nil, true)
+	newest = f.app.checkBase(ctx, w, newest)
+	wait(false)
+
+	// The tosser stores mail through its own connection.
+	m := &msgbase.Message{AreaID: f.echoID, From: []byte("Petr"), To: []byte("All"), Subject: []byte("tossed"),
+		Text: append(cp866("Арбузная почта"), '\r'), State: msgbase.Received}
+	if err := f.base.Add(m); err != nil {
+		t.Fatal(err)
+	}
+	if n := f.app.checkBase(ctx, w, newest); n != m.ID {
+		t.Errorf("newest %d, want %d", n, m.ID)
+	}
+	wait(true)
+	if hits := f.search("арбузная"); len(hits) != 1 {
+		t.Errorf("new mail not searchable at once: %d hits", len(hits))
+	}
+
+	// The same through the running loop.
+	f.app.baseEvery = 20 * time.Millisecond
+	runCtx, stop := context.WithCancel(ctx)
+	defer stop()
+	go f.app.Run(runCtx)
+	time.Sleep(100 * time.Millisecond)
+	m2 := &msgbase.Message{AreaID: f.echoID, From: []byte("Petr"), To: []byte("All"), Subject: []byte("again"),
+		Text: []byte("more\r"), State: msgbase.Received}
+	if err := f.base.Add(m2); err != nil {
+		t.Fatal(err)
+	}
+	wait(true)
 }

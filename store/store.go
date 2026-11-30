@@ -8,6 +8,7 @@
 package store
 
 import (
+	"context"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -443,4 +444,53 @@ func int64Args(ids []int64) []any {
 		out[i] = id
 	}
 	return out
+}
+
+// Watcher notices when the message base changes, from any program. It
+// keeps one connection open: SQLite's data_version counts the commits of
+// other connections as that one connection sees them.
+type Watcher struct {
+	conn    *sql.Conn
+	version int64
+}
+
+// NewWatcher opens a watcher. Close it when done.
+func (s *Store) NewWatcher(ctx context.Context) (*Watcher, error) {
+	conn, err := s.db.Conn(ctx)
+	if err != nil {
+		return nil, err
+	}
+	w := &Watcher{conn: conn}
+	if _, err := w.Changed(ctx); err != nil {
+		conn.Close()
+		return nil, err
+	}
+	return w, nil
+}
+
+// Changed reports whether anything was committed to the base since the
+// last call.
+func (w *Watcher) Changed(ctx context.Context) (bool, error) {
+	var v int64
+	if err := w.conn.QueryRowContext(ctx, `PRAGMA data_version`).Scan(&v); err != nil {
+		return false, err
+	}
+	changed := v != w.version
+	w.version = v
+	return changed, nil
+}
+
+// Close closes the watcher's connection.
+func (w *Watcher) Close() error { return w.conn.Close() }
+
+// NewestReceived is the id of the newest message that came from the
+// network (0 if none): it grows when the tosser stores new mail, and not
+// when you write or read.
+func (s *Store) NewestReceived() (int64, error) {
+	var id int64
+	err := s.db.QueryRow(`SELECT id FROM messages WHERE state = 'received' ORDER BY id DESC LIMIT 1`).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	return id, err
 }

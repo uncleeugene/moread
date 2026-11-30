@@ -31,8 +31,9 @@ type Server struct {
 	version string
 	scans   chan struct{}
 	events  hub
-	// flagEvery is how often the new-mail flag is looked for.
-	flagEvery time.Duration
+	// flagEvery and baseEvery are how often the new-mail flag and the
+	// message base are looked at.
+	flagEvery, baseEvery time.Duration
 }
 
 // New makes the server.
@@ -42,6 +43,7 @@ func New(cfg *config.Config, st *store.Store, idx *search.Index, tpl compose.Tem
 		auth:      newAuth(cfg.PasswordHash, cfg.SessionSecret, cfg.SessionDays, cfg.SecureCookie),
 		scans:     make(chan struct{}, 1),
 		flagEvery: 5 * time.Second,
+		baseEvery: 2 * time.Second,
 	}
 	if len(cfg.ScanCommand) > 0 {
 		go s.scanLoop()

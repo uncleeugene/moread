@@ -55,18 +55,20 @@ password_hash: '$2a$10$replace.this.with.the.output.of.moread.passwd.........'
 # write there). "off" turns search off.
 #search_index: /home/ftn/.data/mail/moread-search.sqlite
 
-# Optional. Semaphore files shared with whatever runs the tosser
-# (contrib/toss-on-poke.sh is a ready script for momail's scheduler).
+# Optional. Semaphore files shared with whatever runs the tosser. momail
+# can watch the poke flag itself (semaphores in its configuration);
+# contrib/toss-on-poke.sh does it from any scheduler. New mail needs no
+# flag: moread sees it arrive in the message base.
 #flags:
 #  # Created (or touched) to ask for a toss and scan: when you log out, when
 #  # you press Toss (Shift+S), and after each save with poke_on_save. The
 #  # scheduler removes it when it starts the tosser.
 #  poke: /home/ftn/.run/flags/moread.poke
 #  poke_on_save: false
-#  # Watched every 5 seconds: when it appears, moread brings its search index
-#  # up to date, tells the open pages (which refresh and say how much came),
-#  # and removes it. keep_new_mail: true leaves it in place and reacts when
-#  # its time changes instead, for a flag that others read too.
+#  # Not needed: moread watches the message base for new mail. If set, it
+#  # is also watched (every 5 seconds); when it appears moread refreshes the
+#  # open pages and removes it, or with keep_new_mail: true reacts to its
+#  # time changing instead, for a flag that others read too.
 #  new_mail: /home/ftn/.run/flags/newmail
 #  keep_new_mail: false
 
