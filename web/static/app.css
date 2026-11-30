@@ -208,7 +208,7 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
 }
 .row .c-date, .list-head .c-date { text-align: right; font-variant-numeric: tabular-nums; }
 .row .indent { color: var(--text-2); }
-.splitter { background: var(--border); cursor: row-resize; }
+.splitter { background: var(--border); cursor: row-resize; touch-action: none; }
 .splitter:hover { background: var(--accent); }
 .empty { padding: 24px; color: var(--text-2); text-align: center; }
 .empty.big { display: grid; place-items: center; height: 100%; }
@@ -326,6 +326,29 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
 :root[data-theme="golded"] input:focus, :root[data-theme="golded"] select:focus { outline-color: #5555ff; }
 :root[data-theme="golded"] .editor { background: #000000; color: #aaaaaa; }
 :root[data-theme="golded"] .toast { background: #0000aa; color: #ffffff; }
+
+/* ---- Columns layout: areas | list | message --------------------------------
+   The list becomes two-line entries that fit a narrow column. Scoped to the
+   list's own rows: .row also names the compose form's field rows. */
+.app[data-layout="columns"] .main {
+    grid-template-rows: 1fr;
+    grid-template-columns: var(--list-w, 420px) 5px 1fr;
+}
+.app[data-layout="columns"] .splitter { cursor: col-resize; }
+.app[data-layout="columns"] .list-head { display: none; }
+.app[data-layout="columns"] .list-rows .row {
+    height: 48px; padding: 0 12px 0 8px; column-gap: 8px; row-gap: 0;
+    grid-template-columns: 2.6em minmax(0, 1fr) auto;
+    grid-template-areas: "num from date" "num subj subj";
+    align-content: center; border-bottom-color: var(--border);
+}
+.app[data-layout="columns"] .list-rows .row .c-num { grid-area: num; align-self: start; padding-top: 1px; font-size: 11px; text-align: right; }
+.app[data-layout="columns"] .list-rows .row .c-from { grid-area: from; }
+.app[data-layout="columns"] .list-rows .row .c-to { display: none; }
+.app[data-layout="columns"] .list-rows .row .c-subj { grid-area: subj; font-weight: 400; }
+.app[data-layout="columns"] .list-rows .row.unread .c-subj { color: var(--text); }
+.app[data-layout="columns"] .list-rows .row .c-date { grid-area: date; font-size: 11px; font-weight: 400; }
+.app[data-layout="columns"] .list-rows .row.sel .c-subj { color: inherit; }
 
 /* ---- Help and toast ------------------------------------------------------ */
 .help {

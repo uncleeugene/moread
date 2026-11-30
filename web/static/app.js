@@ -3,7 +3,8 @@
 'use strict';
 
 const $ = (sel) => document.querySelector(sel);
-const ROW_H = 28;
+// Height of a list row: one line in the rows layout, two in columns.
+let ROW_H = 28;
 const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
 
 const state = {
@@ -813,6 +814,13 @@ document.addEventListener('keydown', (e) => {
         case 'c': if (state.msg && state.msg.replies.length) gotoMessage(state.msg.replies[0]); break;
         case 'p': case 'P': if (state.msg && state.msg.reply_to) gotoMessage(state.msg.reply_to); break;
         case 'v': case 'V': toggleKludges(); break;
+        case 'l': case 'L': {
+            const order = ['auto', 'rows', 'columns'];
+            const next = order[(order.indexOf(layoutPref()) + 1) % order.length];
+            setLayout(next);
+            toast(`Layout: ${next === 'auto' ? `auto (${effectiveLayout()} now)` : next}`);
+            break;
+        }
         case 'Delete': run(deleteUnsent); break;
         case '/': $('#filter').focus(); break;
         case '?': $('#help').showModal(); break;
@@ -844,6 +852,45 @@ $('#filter').addEventListener('input', () => {
 $('#btn-help').addEventListener('click', () => $('#help').showModal());
 $('#toggle-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
 
+// ---- Layout -----------------------------------------------------------------------
+
+// The chosen layout: auto (columns on a wide window), rows or columns.
+function layoutPref() {
+    const v = localStorage.getItem('moread-layout');
+    return v === 'rows' || v === 'columns' ? v : 'auto';
+}
+
+function effectiveLayout() {
+    const w = window.innerWidth;
+    if (w <= 820) return 'rows'; // phones: the narrow layout
+    const p = layoutPref();
+    if (p === 'auto') return w >= 1280 ? 'columns' : 'rows';
+    return p;
+}
+
+function applyLayout() {
+    const app = $('#app');
+    const l = effectiveLayout();
+    if (app.dataset.layout === l) return;
+    app.dataset.layout = l;
+    ROW_H = l === 'columns' ? 48 : 28;
+    $('#list-spacer').style.height = `${state.view.length * ROW_H}px`;
+    if (state.sel >= 0) ensureVisible(state.sel);
+    renderList();
+}
+
+function setLayout(v) {
+    if (v === 'auto') localStorage.removeItem('moread-layout');
+    else localStorage.setItem('moread-layout', v);
+    $('#layout').value = v;
+    applyLayout();
+}
+
+$('#layout').value = layoutPref();
+$('#layout').addEventListener('change', () => { setLayout($('#layout').value); $('#layout').blur(); });
+window.addEventListener('resize', applyLayout);
+applyLayout();
+
 // ---- Theme and splitter ----------------------------------------------------------
 
 (function theme() {
@@ -862,22 +909,33 @@ $('#toggle-sidebar').addEventListener('click', () => $('#sidebar').classList.tog
     });
 })();
 
+// The divider between list and message: its height in rows, its width in
+// columns, each remembered on its own.
 (function splitter() {
     const main = document.querySelector('.main');
-    const saved = localStorage.getItem('moread-list-h');
-    if (saved) main.style.setProperty('--list-h', saved);
+    for (const v of ['--list-h', '--list-w']) {
+        const saved = localStorage.getItem('moread' + v.slice(1));
+        if (saved) main.style.setProperty(v, saved);
+    }
     $('#splitter').addEventListener('pointerdown', (e) => {
         e.preventDefault();
         const rect = main.getBoundingClientRect();
+        const cols = $('#app').dataset.layout === 'columns';
+        const prop = cols ? '--list-w' : '--list-h';
         const move = (ev) => {
-            const pct = Math.min(80, Math.max(12, ((ev.clientY - rect.top) / rect.height) * 100));
-            main.style.setProperty('--list-h', `${pct.toFixed(1)}%`);
+            if (cols) {
+                const px = Math.min(rect.width * 0.6, Math.max(260, ev.clientX - rect.left));
+                main.style.setProperty(prop, `${Math.round(px)}px`);
+            } else {
+                const pct = Math.min(80, Math.max(12, ((ev.clientY - rect.top) / rect.height) * 100));
+                main.style.setProperty(prop, `${pct.toFixed(1)}%`);
+            }
             renderList();
         };
         const up = () => {
             window.removeEventListener('pointermove', move);
             window.removeEventListener('pointerup', up);
-            localStorage.setItem('moread-list-h', main.style.getPropertyValue('--list-h'));
+            localStorage.setItem('moread' + prop.slice(1), main.style.getPropertyValue(prop));
         };
         window.addEventListener('pointermove', move);
         window.addEventListener('pointerup', up);

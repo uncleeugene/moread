@@ -36,6 +36,11 @@
     <div class="spacer"></div>
     <input id="filter" class="filter" type="search" placeholder="Filter messages  /" aria-label="Filter messages">
     <button id="btn-new" class="btn primary" title="New message (E)">✎ New</button>
+    <select id="layout" class="theme" title="Layout (L)" aria-label="Layout">
+      <option value="auto">Auto layout</option>
+      <option value="rows">Rows</option>
+      <option value="columns">Columns</option>
+    </select>
     <select id="theme" class="theme" title="Theme" aria-label="Theme">
       <option value="auto">Auto</option>
       <option value="light">Light</option>
@@ -171,6 +176,7 @@
     <div><kbd>U</kbd></div><div>mark unread</div>
     <div><kbd>Shift+C</kbd></div><div>mark the whole area read (catch up)</div>
     <div><kbd>V</kbd></div><div>show / hide kludges and SEEN-BY</div>
+    <div><kbd>L</kbd></div><div>layout: auto, rows (list above the message), columns</div>
     <div><kbd>/</kbd></div><div>filter the list</div>
     <div><kbd>Ctrl+Enter</kbd></div><div>save the message you are writing</div>
     <div><kbd>Esc</kbd></div><div>cancel / close</div>

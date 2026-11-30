@@ -28,6 +28,8 @@ what you write to motoss to send.
   share them. Reading netmail addressed to you sets its Received bit.
 - Keyboard first: ←/→ between messages, Space to read on, R to reply,
   N to reply by netmail, E for a new message, ? for all keys.
+- Two layouts: rows (the list above the message) and columns (areas, list
+  and message side by side); by default columns on a wide window. L switches.
 - Light, dark and GoldED themes; the GoldED one follows gossiped's colours
   (silver on black, yellow quotes, a navy status bar).
 
