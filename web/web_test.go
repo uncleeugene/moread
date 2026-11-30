@@ -350,3 +350,91 @@ func itoa(n int64) string {
 	b, _ := json.Marshal(n)
 	return string(b)
 }
+
+func TestEditUnsent(t *testing.T) {
+	f := setup(t)
+	f.login()
+
+	var saved struct{ ID int64 }
+	req := saveRequest{AreaID: f.echoID, To: "Иван Петров", Subject: "Re: Проверка", Body: "Первая версия.\n", Origin: "Старый origin", OrigID: f.origID}
+	if code := f.do("POST", "/api/messages", req, &saved, true); code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	before, _ := f.base.Get(saved.ID)
+
+	// The draft gives back what was written: body without tearline and
+	// origin, the origin text without its address.
+	var d draftJSON
+	if code := f.do("GET", "/api/messages/"+itoa(saved.ID)+"/edit", nil, &d, false); code != 200 {
+		t.Fatalf("edit draft: %d", code)
+	}
+	if d.EditID != saved.ID || d.Body != "Первая версия." || d.Origin != "Старый origin" ||
+		d.To != "Иван Петров" || d.Subject != "Re: Проверка" || d.AreaID != f.echoID {
+		t.Fatalf("edit draft: %+v", d)
+	}
+
+	req.Body, req.Origin = "Вторая версия.", "Новый origin"
+	if code := f.do("PUT", "/api/messages/"+itoa(saved.ID), req, nil, true); code != 200 {
+		t.Fatalf("update: %d", code)
+	}
+	after, _ := f.base.Get(saved.ID)
+	if after.State != msgbase.LocalNew || after.MsgID != before.MsgID || after.Reply != before.Reply ||
+		after.ReplyToID != f.origID {
+		t.Errorf("update lost identity: state %q msgid %q→%q reply_to %d", after.State, before.MsgID, after.MsgID, after.ReplyToID)
+	}
+	if !bytes.Contains(after.Text, cp866("Вторая версия.")) || bytes.Contains(after.Text, cp866("Первая")) ||
+		!bytes.Contains(after.Text, cp866(" * Origin: Новый origin (2:5083/85)")) {
+		t.Errorf("updated text: %q", after.Text)
+	}
+	// Still exactly one MSGID kludge, one tearline, one origin.
+	for _, k := range []string{"\x01MSGID:", "\r--- ", " * Origin: "} {
+		if n := bytes.Count(after.Text, []byte(k)); n != 1 {
+			t.Errorf("%q appears %d times", k, n)
+		}
+	}
+
+	// No moving between areas.
+	moved := req
+	moved.AreaID = f.netID
+	moved.ToAddr = "2:5020/1"
+	if code := f.do("PUT", "/api/messages/"+itoa(saved.ID), moved, nil, true); code != 400 {
+		t.Errorf("move by edit: %d", code)
+	}
+
+	// Once motoss has exported it, it can no longer be changed.
+	if err := f.base.MarkExported([]int64{saved.ID}, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if code := f.do("GET", "/api/messages/"+itoa(saved.ID)+"/edit", nil, nil, false); code != 409 {
+		t.Errorf("edit draft of exported: %d", code)
+	}
+	if code := f.do("PUT", "/api/messages/"+itoa(saved.ID), req, nil, true); code != 409 {
+		t.Errorf("update of exported: %d", code)
+	}
+	// Received messages neither.
+	if code := f.do("PUT", "/api/messages/"+itoa(f.origID), req, nil, true); code != 409 {
+		t.Errorf("update of received: %d", code)
+	}
+}
+
+func TestEditNetmailFlags(t *testing.T) {
+	f := setup(t)
+	f.login()
+	var saved struct{ ID int64 }
+	req := saveRequest{AreaID: f.netID, To: "Ivan Petrov", ToAddr: "2:5020/1", Subject: "x", Body: "hi", Private: true, Hold: true}
+	f.do("POST", "/api/messages", req, &saved, true)
+	var d draftJSON
+	f.do("GET", "/api/messages/"+itoa(saved.ID)+"/edit", nil, &d, false)
+	if !d.Netmail || d.ToAddr != "2:5020/1" || !d.Private || !d.Hold || d.Crash || d.KillSent {
+		t.Fatalf("netmail edit draft: %+v", d)
+	}
+	req.Hold, req.Crash, req.ToAddr = false, true, "2:5020/2"
+	if code := f.do("PUT", "/api/messages/"+itoa(saved.ID), req, nil, true); code != 200 {
+		t.Fatalf("update: %d", code)
+	}
+	m, _ := f.base.Get(saved.ID)
+	if m.Attr != compose.AttrLocal|compose.AttrPrivate|compose.AttrCrash || m.DestAddr != "2:5020/2" ||
+		!bytes.Contains(m.Text, []byte("\x01INTL 2:5020/2 2:5083/85\r")) {
+		t.Errorf("updated netmail: attr %x dest %q text %q", m.Attr, m.DestAddr, m.Text)
+	}
+}

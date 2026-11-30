@@ -139,6 +139,7 @@ type Row struct {
 	From, To, Subject []byte
 	OrigAddr          string
 	WrittenAt         time.Time
+	TZOffset          *int // minutes east of UTC, if known
 	Charset           string
 	Attr              uint16
 	Flags             uint32
@@ -151,7 +152,7 @@ type Row struct {
 func (s *Store) List(areaID int64) ([]Row, error) {
 	rows, err := s.db.Query(`
 		SELECT m.id, m.from_name, m.to_name, m.subject, coalesce(m.orig_addr, ''),
-		       coalesce(m.written_at, 0), coalesce(m.charset, ''), m.attr,
+		       coalesce(m.written_at, 0), m.tz_offset, coalesce(m.charset, ''), m.attr,
 		       coalesce(f.flags, 0), coalesce(m.reply_to_id, 0), m.state
 		FROM messages m
 		LEFT JOIN message_flags f ON f.message_id = m.id AND f.reader = ?
@@ -165,7 +166,8 @@ func (s *Store) List(areaID int64) ([]Row, error) {
 		var r Row
 		var written int64
 		var state string
-		if err := rows.Scan(&r.ID, &r.From, &r.To, &r.Subject, &r.OrigAddr, &written,
+		var tz sql.NullInt64
+		if err := rows.Scan(&r.ID, &r.From, &r.To, &r.Subject, &r.OrigAddr, &written, &tz,
 			&r.Charset, &r.Attr, &r.Flags, &r.ReplyToID, &state); err != nil {
 			return nil, err
 		}
@@ -173,6 +175,10 @@ func (s *Store) List(areaID int64) ([]Row, error) {
 			r.WrittenAt = time.Unix(written, 0).UTC()
 		}
 		r.State = msgbase.State(state)
+		if tz.Valid {
+			n := int(tz.Int64)
+			r.TZOffset = &n
+		}
 		out = append(out, r)
 	}
 	return out, rows.Err()

@@ -81,10 +81,10 @@ function fmtFull(unix, tz) {
     }
     return s;
 }
-function fmtShort(unix) {
-    if (!unix) return '';
-    const d = new Date(unix * 1000);
-    return `${pad(d.getDate())} ${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+function fmtShort(unix, tz) {
+    const d = wallClock(unix, tz);
+    if (!d) return '';
+    return `${pad(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)} ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
 }
 
 const sameName = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
@@ -217,7 +217,7 @@ function renderList() {
         const subj = el('span', 'c-subj');
         if (m.unsent) subj.append(el('span', 'tag-unsent', 'outbox'));
         subj.append(document.createTextNode(m.subject));
-        row.append(num, el('span', 'c-from', m.from), el('span', 'c-to', m.to), subj, el('span', 'c-date', fmtShort(m.date)));
+        row.append(num, el('span', 'c-from', m.from), el('span', 'c-to', m.to), subj, el('span', 'c-date', fmtShort(m.date, m.tz)));
         row.title = m.subject;
         frag.append(row);
     }
@@ -364,6 +364,7 @@ function renderMessage(m) {
     $('#btn-mark').textContent = m.marked ? '★' : '☆';
     $('#btn-mark').classList.toggle('on', m.marked);
     $('#btn-delete').hidden = m.state !== 'local';
+    $('#btn-edit').hidden = m.state !== 'local';
 
     const thread = $('#v-thread');
     thread.replaceChildren();
@@ -389,7 +390,7 @@ function renderMessage(m) {
     body.classList.toggle('hide-kludges', !state.showKludges);
     const frag = document.createDocumentFragment();
     for (const l of m.lines) {
-        const span = el('span', `ln ${l.k}${l.q ? ' q' + Math.min(4, ((l.q - 1) % 4) + 1) : ''}`);
+        const span = el('span', `ln k-${l.k}${l.q ? ' q' + Math.min(4, ((l.q - 1) % 4) + 1) : ''}`);
         if (l.k === 'kludge') span.textContent = '@' + l.t;
         else if (l.k === 'body' || l.k === 'quote') appendLinked(span, l.t);
         else span.textContent = l.t;
@@ -503,6 +504,7 @@ document.querySelector('.msg-toolbar').addEventListener('click', (e) => {
             case 'mark': return toggleMark();
             case 'kludges': return toggleKludges();
             case 'delete': return deleteUnsent();
+            case 'edit': return openCompose('edit');
         }
     });
 });
@@ -529,6 +531,10 @@ function setComposeArea(area, keepAddr) {
 
 async function openCompose(mode, opts = {}) {
     if (state.composing) return;
+    if (mode === 'edit' && (!state.msg || state.msg.state !== 'local')) {
+        toast('Only messages that have not been sent yet can be changed.');
+        return;
+    }
     const q = new URLSearchParams({ mode });
     if (mode !== 'new') {
         if (!state.msg) return;
@@ -545,7 +551,9 @@ async function openCompose(mode, opts = {}) {
         if (!w) { toast('There is no area you can write in.', true); return; }
         q.set('area', w.id);
     }
-    const d = await api(`/api/draft?${q}`);
+    const d = mode === 'edit'
+        ? await api(`/api/messages/${state.msg.id}/edit`)
+        : await api(`/api/draft?${q}`);
     state.composing = d;
 
     const areaSel = $('#c-area');
@@ -556,6 +564,7 @@ async function openCompose(mode, opts = {}) {
         areaSel.append(o);
     }
     areaSel.value = d.area_id;
+    areaSel.disabled = mode === 'edit'; // a message cannot change its area
     const faddr = $('#c-faddr');
     faddr.replaceChildren();
     for (const a of d.addresses) {
@@ -565,7 +574,7 @@ async function openCompose(mode, opts = {}) {
     }
     faddr.value = d.from_addr;
 
-    $('#c-title').textContent = { new: 'New message', reply: 'Reply', forward: 'Forward' }[mode] || 'Message';
+    $('#c-title').textContent = { new: 'New message', reply: 'Reply', forward: 'Forward', edit: 'Edit unsent message' }[mode] || 'Message';
     $('#c-from').value = d.from;
     $('#c-to').value = d.to;
     $('#c-taddr').value = d.to_addr || '';
@@ -573,8 +582,10 @@ async function openCompose(mode, opts = {}) {
     $('#c-origin').value = d.origin;
     $('#c-tear').textContent = `moread ${state.me.version}`;
     $('#c-body').value = d.body;
-    $('#c-pvt').checked = true;
-    $('#c-crash').checked = $('#c-hold').checked = $('#c-ks').checked = false;
+    $('#c-pvt').checked = d.private;
+    $('#c-crash').checked = d.crash;
+    $('#c-hold').checked = d.hold;
+    $('#c-ks').checked = d.kill_sent;
     $('#c-node').textContent = '';
     $('#c-suggest').hidden = true;
     setComposeArea(areaById(d.area_id) || { kind: d.netmail ? 'netmail' : 'echo', aka: d.from_addr }, true);
@@ -589,6 +600,7 @@ async function openCompose(mode, opts = {}) {
     if (d.netmail && !d.to_addr) $('#c-to').focus();
     else if (mode === 'new' && !d.netmail) $('#c-subj').focus();
     else if (mode === 'forward') $('#c-to').select();
+    else if (mode === 'edit') { body.focus(); body.setSelectionRange(0, 0); body.scrollTop = 0; }
     else {
         body.focus();
         let pos = d.body.length;
@@ -646,11 +658,17 @@ async function saveCompose() {
         kill_sent: $('#c-ks').checked,
     };
     if (!req.subject.trim() && !confirm('Send without a subject?')) return;
-    const res = await api('/api/messages', { method: 'POST', body: req });
-    toast(state.me.scan ? `Saved to ${area.tag}; sending.` : `Saved to ${area.tag}; it goes out with the next scan.`);
+    const res = d.edit_id
+        ? await api(`/api/messages/${d.edit_id}`, { method: 'PUT', body: req })
+        : await api('/api/messages', { method: 'POST', body: req });
+    const what = d.edit_id ? 'Changed' : `Saved to ${area.tag}`;
+    toast(state.me.scan ? `${what}; sending.` : `${what}; it goes out with the next scan.`);
     closeCompose(true);
     await loadAreas();
-    if (res.area_id === state.areaId) await openArea(state.areaId, { selectId: res.id, keepFilter: true });
+    if (res.area_id === state.areaId) {
+        await openArea(state.areaId, { selectId: res.id, keepFilter: true });
+        if (d.edit_id) await loadMessage(res.id); // show the new text
+    }
 }
 
 // Nodelist: suggestions while typing a name, and who an address is.
@@ -787,7 +805,8 @@ document.addEventListener('keydown', (e) => {
         case 'r': case 'R': run(() => openCompose('reply')); break;
         case 'n': case 'N': run(() => openCompose('reply', { netmail: true })); break;
         case 'f': case 'F': run(() => openCompose('forward')); break;
-        case 'e': case 'E': case 'Insert': run(() => openCompose('new')); break;
+        case 'e': case 'Insert': run(() => openCompose('new')); break;
+        case 'E': run(() => openCompose('edit')); break;
         case 'm': case 'M': run(toggleMark); break;
         case 'u': case 'U': run(markUnread); break;
         case 'C': run(catchUp); break;

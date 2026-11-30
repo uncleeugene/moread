@@ -54,6 +54,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/messages/{id}/read", s.handleMessageRead)
 	api.HandleFunc("POST /api/messages/{id}/flags", s.handleMessageFlags)
 	api.HandleFunc("DELETE /api/messages/{id}", s.handleMessageDelete)
+	api.HandleFunc("GET /api/messages/{id}/edit", s.handleEdit)
+	api.HandleFunc("PUT /api/messages/{id}", s.handleUpdate)
 	api.HandleFunc("GET /api/draft", s.handleDraft)
 	api.HandleFunc("POST /api/messages", s.handleSave)
 	api.HandleFunc("GET /api/nodes", s.handleNodes)

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -150,6 +151,7 @@ type rowJSON struct {
 	To      string `json:"to"`
 	Subject string `json:"subject"`
 	Date    int64  `json:"date"`
+	TZ      *int   `json:"tz,omitempty"`
 	Read    bool   `json:"read"`
 	Marked  bool   `json:"marked"`
 	ReplyTo int64  `json:"reply_to,omitempty"`
@@ -178,7 +180,7 @@ func (s *Server) handleAreaMessages(w http.ResponseWriter, r *http.Request) {
 		dec := s.decoder(m.Charset, area)
 		out = append(out, rowJSON{
 			ID: m.ID, From: dec(m.From), To: dec(m.To), Subject: dec(m.Subject),
-			Date: unix(m.WrittenAt), Read: m.Flags&msgbase.FlagRead != 0, Marked: m.Flags&msgbase.FlagMarked != 0,
+			Date: unix(m.WrittenAt), TZ: m.TZOffset, Read: m.Flags&msgbase.FlagRead != 0, Marked: m.Flags&msgbase.FlagMarked != 0,
 			ReplyTo: m.ReplyToID, Unsent: m.State == msgbase.LocalNew, Attr: m.Attr,
 		})
 	}
@@ -425,6 +427,12 @@ type draftJSON struct {
 	Origin    string   `json:"origin"`
 	OrigID    int64    `json:"orig_id,omitempty"`
 	Mode      string   `json:"mode"`
+	// For editing an unsent message: its id and netmail flags.
+	EditID   int64 `json:"edit_id,omitempty"`
+	Private  bool  `json:"private"`
+	Crash    bool  `json:"crash"`
+	Hold     bool  `json:"hold"`
+	KillSent bool  `json:"kill_sent"`
 }
 
 // originalBody is the text of a message for quoting or forwarding: body
@@ -505,7 +513,7 @@ func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
 	d := draftJSON{
 		AreaID: target.ID, AreaTag: target.Tag, Netmail: netmail,
 		From: s.cfg.Name, FromAddr: from.String(), Addresses: s.addresses(areas),
-		Origin: s.cfg.Origin, Mode: mode,
+		Origin: s.cfg.Origin, Mode: mode, Private: true,
 	}
 	if !netmail {
 		d.To = "All"
@@ -562,6 +570,41 @@ func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "bad request")
 		return
 	}
+	s.save(w, req, nil)
+}
+
+// handleUpdate saves changes to a message that has not been sent yet.
+func (s *Server) handleUpdate(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		httpError(w, http.StatusBadRequest, "bad message id")
+		return
+	}
+	var req saveRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	old, err := s.st.Get(id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if old.State != msgbase.LocalNew {
+		s.fail(w, msgbase.ErrNotLocal)
+		return
+	}
+	if req.AreaID != old.AreaID {
+		httpError(w, http.StatusBadRequest, "a message cannot move to another area")
+		return
+	}
+	s.save(w, req, old)
+}
+
+// save stores a new message (old nil) or replaces an unsent one. An edited
+// message keeps its MSGID, so replies to it still find it, unless it now
+// comes from another of your addresses.
+func (s *Server) save(w http.ResponseWriter, req saveRequest, old *msgbase.Message) {
 	areas, err := s.st.Areas()
 	if err != nil {
 		s.fail(w, err)
@@ -606,16 +649,23 @@ func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	reply := ""
-	if req.OrigID != 0 {
+	reply, msgid := "", ""
+	var replyTo int64
+	if old != nil {
+		reply, replyTo = old.Reply, old.ReplyToID
+		if old.OrigAddr == from.String() {
+			msgid = old.MsgID
+		}
+	} else if req.OrigID != 0 {
 		if orig, err := s.st.Get(req.OrigID); err == nil {
 			reply = orig.MsgID
 		}
 	}
-	msgid, err := s.st.NewMsgID(from.String())
-	if err != nil {
-		s.fail(w, err)
-		return
+	if msgid == "" {
+		if msgid, err = s.st.NewMsgID(from.String()); err != nil {
+			s.fail(w, err)
+			return
+		}
 	}
 	cs := area.DefaultCharset
 	if cs == "" {
@@ -637,7 +687,7 @@ func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
 		AreaID: area.ID, Netmail: netmail,
 		From: fromName, To: strings.TrimSpace(req.To), Subject: strings.TrimSpace(req.Subject),
 		FromAddr: from, ToAddr: to, Body: req.Body, Origin: origin, Charset: cs,
-		MsgID: msgid, Reply: reply,
+		MsgID: msgid, Reply: reply, ReplyToID: replyTo,
 		PID: "moread " + s.version, Tearline: tear,
 	}
 	if req.Private {
@@ -657,17 +707,83 @@ func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
 	}
-	if err := s.st.Add(m); err != nil {
+	if old != nil {
+		// Only if it is still unsent: motoss may have exported it while
+		// you were editing.
+		m.ID = old.ID
+		if err := s.st.UpdateLocal(m); err != nil {
+			s.fail(w, err)
+			return
+		}
+		log.Printf("changed message %d in %s", m.ID, area.Tag)
+	} else {
+		if err := s.st.Add(m); err != nil {
+			s.fail(w, err)
+			return
+		}
+		// Your own message counts as read.
+		if err := s.st.MarkRead(m); err != nil {
+			log.Printf("mark own message %d read: %v", m.ID, err)
+		}
+		log.Printf("saved message %d in %s to %s", m.ID, area.Tag, o.To)
+	}
+	s.requestScan()
+	writeJSON(w, map[string]any{"id": m.ID, "area_id": area.ID})
+}
+
+// originSuffix is the address at the end of an origin line.
+var originSuffix = regexp.MustCompile(`\s*\([^()]*\)\s*$`)
+
+// handleEdit returns an unsent message as a draft to change.
+func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		httpError(w, http.StatusBadRequest, "bad message id")
+		return
+	}
+	m, area, err := s.loadMessage(id)
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
-	// Your own message counts as read.
-	if err := s.st.MarkRead(m); err != nil {
-		log.Printf("mark own message %d read: %v", m.ID, err)
+	if m.State != msgbase.LocalNew {
+		s.fail(w, msgbase.ErrNotLocal)
+		return
 	}
-	log.Printf("saved message %d in %s to %s", m.ID, area.Tag, o.To)
-	s.requestScan()
-	writeJSON(w, map[string]any{"id": m.ID, "area_id": area.ID})
+	areas, err := s.st.Areas()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	dec := s.decoder(m.Charset, area)
+	var body []string
+	origin := ""
+	for _, l := range msgtext.Parse(m.Text).Lines {
+		t := dec(lineText(l))
+		switch l.Kind {
+		case msgtext.Body:
+			body = append(body, t)
+		case msgtext.Origin:
+			origin = originSuffix.ReplaceAllString(strings.TrimPrefix(t, " * Origin: "), "")
+		}
+	}
+	for len(body) > 0 && strings.TrimSpace(body[len(body)-1]) == "" {
+		body = body[:len(body)-1]
+	}
+	d := draftJSON{
+		AreaID: area.ID, AreaTag: area.Tag, Netmail: area.Kind == msgbase.Netmail,
+		From: dec(m.From), FromAddr: m.OrigAddr, Addresses: s.addresses(areas),
+		To: dec(m.To), ToAddr: m.DestAddr, Subject: dec(m.Subject),
+		Body: strings.Join(body, "\n"), Cursor: -1, Origin: origin, Mode: "edit", EditID: m.ID,
+		Private:  m.Attr&compose.AttrPrivate != 0,
+		Crash:    m.Attr&compose.AttrCrash != 0,
+		Hold:     m.Attr&compose.AttrHold != 0,
+		KillSent: m.Attr&compose.AttrKillSent != 0,
+	}
+	if origin == "" {
+		d.Origin = s.cfg.Origin
+	}
+	writeJSON(w, d)
 }
 
 // ---- nodelist -------------------------------------------------------------------

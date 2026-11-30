@@ -243,16 +243,18 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
     font: 14px/1.38 var(--mono); color: var(--body);
     white-space: pre-wrap; overflow-wrap: anywhere; tab-size: 8;
 }
+/* Message lines. Their kind classes carry a k- prefix: a bare "body"
+   would also match the pane itself (.body) and inherit its padding. */
 .body .ln { display: block; min-height: 1.38em; }
-.body .quote.q1 { color: var(--q1); }
-.body .quote.q2 { color: var(--q2); }
-.body .quote.q3 { color: var(--q3); }
-.body .quote.q4 { color: var(--q4); }
-.body .kludge, .body .seenby { color: var(--kludge); font-size: 12px; }
-.body .tearline { color: var(--tear); }
-.body .origin { color: var(--origin); }
+.body .k-quote.q1 { color: var(--q1); }
+.body .k-quote.q2 { color: var(--q2); }
+.body .k-quote.q3 { color: var(--q3); }
+.body .k-quote.q4 { color: var(--q4); }
+.body .k-kludge, .body .k-seenby { color: var(--kludge); font-size: 12px; }
+.body .k-tearline { color: var(--tear); }
+.body .k-origin { color: var(--origin); }
 .body a { color: var(--accent); }
-.body.hide-kludges .kludge, .body.hide-kludges .seenby { display: none; }
+.body.hide-kludges .k-kludge, .body.hide-kludges .k-seenby { display: none; }
 
 /* ---- Compose ------------------------------------------------------------- */
 .compose { display: flex; flex-direction: column; min-height: 0; flex: 1; }
@@ -314,8 +316,8 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
 :root[data-theme="golded"] .wordmark { color: #ffff55; font-weight: 700; }
 :root[data-theme="golded"] .hdr .name, :root[data-theme="golded"] .hdr .subj { color: #ffffff; }
 :root[data-theme="golded"] .row.sel, :root[data-theme="golded"] .area.sel { font-weight: 700; }
-:root[data-theme="golded"] .body .quote, :root[data-theme="golded"] .body .tearline,
-:root[data-theme="golded"] .body .origin { font-weight: 700; }
+:root[data-theme="golded"] .body .k-quote, :root[data-theme="golded"] .body .k-tearline,
+:root[data-theme="golded"] .body .k-origin { font-weight: 700; }
 :root[data-theme="golded"] .cursor { color: #aaaaaa; }
 :root[data-theme="golded"] .btn { background: #000000; border-color: #0000aa; }
 :root[data-theme="golded"] .btn:hover { background: #0000aa; color: #ffffff; }
