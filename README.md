@@ -1,0 +1,66 @@
+# moread
+
+moread is a web reader and editor for FidoNet (FTN) mail. It works on the
+SQLite message base of the [motoss](https://github.com/uncleeugene/motoss)
+tosser, the same base gossiped reads, so you can read and write your mail in
+a browser instead of a terminal.
+
+It is early work: it reads, replies, writes netmail and echomail, and hands
+what you write to motoss to send.
+
+## What it does
+
+- Lists your areas with unread counts: netmail first, then local and echo
+  areas by group.
+- Shows a message the way its author wrote it: the body in a monospace font
+  (ASCII art stays aligned), quotes coloured by level, the tearline and
+  origin, and on request the kludges, SEEN-BY and PATH. Text is decoded from
+  the message's CHRS, the area's default charset or your configured one, and
+  CP866's "Н" (0x8D) is never dropped.
+- Threads: from a message to the one it answers, and to its replies.
+- Writes messages as GoldED does: a template (gossiped's `.tpl` works),
+  quotes with initials (` EE> `, ` AB>> `), MSGID and REPLY, CHRS, TZUTC,
+  tearline and origin. Netmail gets INTL, FMPT and TOPT, and the Pvt, Crash,
+  Hold and Kill/Sent flags. With motoss's nodelist index it suggests
+  addresses as you type a sysop's name.
+- Keeps read marks and last-read positions in the base, per reader, as the
+  spec says. With the same name as gossiped's username the two editors
+  share them. Reading netmail addressed to you sets its Received bit.
+- Keyboard first: ←/→ between messages, Space to read on, R to reply,
+  N to reply by netmail, E for a new message, ? for all keys.
+- Light, dark and GoldED (blue screen) themes.
+
+## How mail goes out
+
+moread never writes packets. It stores what you write in the message base
+with `state = 'local'` (message base spec, Section 8.2), and the next
+`motoss scan` exports it. Either schedule the scan (momail's cron, every
+few minutes), or, when motoss runs in the same container, set
+`scan_command` and moread starts it after each message.
+
+## Running it
+
+```sh
+go build .
+./moread passwd                  # prints a password_hash line
+cp moread.example.yaml moread.yaml && $EDITOR moread.yaml
+./moread -c moread.yaml
+```
+
+Then open http://127.0.0.1:8090.
+
+In Docker, see `Dockerfile` and `docker-compose.yaml`: moread mounts the
+same data volume as motoss. The base must be on a local volume, and both
+programs must run as the same user.
+
+## Security
+
+moread asks for a password (bcrypt) and keeps you logged in with a signed,
+HttpOnly, SameSite=Strict cookie. Requests that change something must carry
+an `X-Moread` header, which other sites cannot send. After 10 failed logins
+in 15 minutes, logins from that address are refused for a while. The page
+has a strict Content-Security-Policy, and message text is only ever put on
+the page as text.
+
+moread speaks plain HTTP. To reach it from anywhere but the machine itself,
+put a reverse proxy with HTTPS in front of it and set `secure_cookie: true`.

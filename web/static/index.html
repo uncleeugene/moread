@@ -1,0 +1,181 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="color-scheme" content="light dark">
+<title>moread</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Crect width='16' height='16' rx='3' fill='%231f5fbf'/%3E%3Crect x='4' y='4' width='3' height='8' fill='%23fff'/%3E%3Crect x='9' y='10' width='4' height='2' fill='%23ffd75f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="app.css">
+<script src="theme.js"></script>
+<script src="app.js" defer></script>
+</head>
+<body>
+
+<!-- Login -->
+<div id="login" class="login" hidden>
+  <form id="login-form" class="login-card" autocomplete="on">
+    <div class="wordmark">moread<span class="cursor">▌</span></div>
+    <p class="login-sub">a FidoNet message reader</p>
+    <input type="text" name="username" autocomplete="username" hidden>
+    <label class="field">
+      <span>Password</span>
+      <input id="login-password" type="password" autocomplete="current-password" required autofocus>
+    </label>
+    <button type="submit" class="btn primary">Enter</button>
+    <p id="login-error" class="error" role="alert"></p>
+  </form>
+</div>
+
+<!-- Application -->
+<div id="app" class="app" hidden>
+  <header class="topbar">
+    <button id="toggle-sidebar" class="icon-btn mobile-only" title="Areas" aria-label="Areas">☰</button>
+    <div class="wordmark small">moread<span class="cursor">▌</span></div>
+    <div class="crumb"><span id="crumb-area"></span><span id="crumb-desc" class="muted"></span></div>
+    <div class="spacer"></div>
+    <input id="filter" class="filter" type="search" placeholder="Filter messages  /" aria-label="Filter messages">
+    <button id="btn-new" class="btn primary" title="New message (E)">✎ New</button>
+    <select id="theme" class="theme" title="Theme" aria-label="Theme">
+      <option value="auto">Auto</option>
+      <option value="light">Light</option>
+      <option value="dark">Dark</option>
+      <option value="golded">GoldED</option>
+    </select>
+    <button id="btn-help" class="icon-btn" title="Keys (?)" aria-label="Keys">?</button>
+    <button id="btn-logout" class="icon-btn" title="Log out" aria-label="Log out">⏻</button>
+  </header>
+
+  <nav id="sidebar" class="sidebar" aria-label="Areas">
+    <div id="areas" class="areas" tabindex="0"></div>
+    <div class="origin-foot">
+      <div id="foot-tear" class="tear"></div>
+      <div id="foot-origin" class="orig"></div>
+    </div>
+  </nav>
+
+  <main class="main">
+    <section id="list-pane" class="list-pane" aria-label="Messages">
+      <div class="list-head">
+        <span class="c-num">#</span><span class="c-from">From</span><span class="c-to">To</span>
+        <span class="c-subj">Subject</span><span class="c-date">Date</span>
+      </div>
+      <div id="list" class="list" tabindex="0">
+        <div id="list-spacer" class="list-spacer"></div>
+        <div id="list-rows" class="list-rows"></div>
+      </div>
+      <div id="list-empty" class="empty" hidden>No messages here.</div>
+    </section>
+    <div id="splitter" class="splitter" title="Drag to resize"></div>
+
+    <section id="view-pane" class="view-pane" aria-label="Message">
+      <div id="view-empty" class="empty big">
+        <pre class="ascii">   Choose an area, then a message.
+
+   ←/→  previous/next message      R  reply
+   Space  read on                  N  reply by netmail
+   E  new message                  ?  all keys</pre>
+      </div>
+      <article id="view" class="view" hidden>
+        <div class="msg-head">
+          <div class="msg-toolbar">
+            <span id="v-pos" class="pos"></span>
+            <span id="v-attrs" class="attrs"></span>
+            <div class="spacer"></div>
+            <button class="btn" data-act="reply" title="Reply (R)">↩ Reply</button>
+            <button class="btn" data-act="netreply" title="Reply by netmail (N)">✉ Netmail</button>
+            <button class="btn" data-act="forward" title="Forward (F)">↪ Forward</button>
+            <button class="btn" data-act="mark" title="Mark (M)" id="btn-mark">☆</button>
+            <button class="btn" data-act="kludges" title="Show kludges (V)">⌥</button>
+            <button class="btn danger" data-act="delete" title="Delete unsent message" id="btn-delete" hidden>Delete</button>
+          </div>
+          <dl class="hdr">
+            <dt>From</dt><dd><span id="v-from" class="name"></span> <span id="v-faddr" class="addr"></span><span id="v-date" class="date"></span></dd>
+            <dt>To</dt><dd><span id="v-to" class="name"></span> <span id="v-taddr" class="addr"></span></dd>
+            <dt>Subj</dt><dd id="v-subj" class="subj"></dd>
+          </dl>
+          <div id="v-thread" class="thread"></div>
+          <div id="v-note" class="note" hidden></div>
+        </div>
+        <pre id="v-body" class="body" tabindex="0"></pre>
+      </article>
+
+      <!-- Compose -->
+      <form id="compose" class="compose" hidden autocomplete="off">
+        <div class="compose-head">
+          <div class="compose-title"><span id="c-title">New message</span></div>
+          <div class="grid">
+            <label>Area</label>
+            <div><select id="c-area"></select></div>
+            <label>From</label>
+            <div class="row"><input id="c-from" maxlength="35" required><select id="c-faddr"></select></div>
+            <label>To</label>
+            <div class="row to-row">
+              <input id="c-to" maxlength="35" required>
+              <input id="c-taddr" class="netmail-only" placeholder="zone:net/node.point">
+              <div id="c-suggest" class="suggest" hidden></div>
+            </div>
+            <label class="netmail-only"></label>
+            <div id="c-node" class="netmail-only node-info muted"></div>
+            <label>Subj</label>
+            <div><input id="c-subj" maxlength="71"></div>
+            <label class="netmail-only">Flags</label>
+            <div class="netmail-only flags">
+              <label><input type="checkbox" id="c-pvt" checked> Pvt</label>
+              <label><input type="checkbox" id="c-crash"> Crash</label>
+              <label><input type="checkbox" id="c-hold"> Hold</label>
+              <label><input type="checkbox" id="c-ks"> Kill/Sent</label>
+            </div>
+          </div>
+        </div>
+        <textarea id="c-body" class="editor" spellcheck="true" wrap="soft"></textarea>
+        <div class="compose-foot">
+          <div class="tearline">--- <span id="c-tear"></span></div>
+          <div class="echo-only originline"> * Origin: <input id="c-origin" maxlength="60"> <span id="c-oaddr"></span></div>
+          <div class="compose-actions">
+            <span id="c-pos" class="muted"></span>
+            <div class="spacer"></div>
+            <button type="button" id="c-cancel" class="btn">Cancel <kbd>Esc</kbd></button>
+            <button type="submit" class="btn primary">Save <kbd>Ctrl+Enter</kbd></button>
+          </div>
+        </div>
+      </form>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="st-left"></span>
+    <span class="spacer"></span>
+    <span id="st-right" class="muted"></span>
+  </footer>
+</div>
+
+<!-- Help -->
+<dialog id="help" class="help">
+  <h2>Keys</h2>
+  <div class="keys">
+    <div><kbd>←</kbd> <kbd>→</kbd> or <kbd>K</kbd> <kbd>J</kbd></div><div>previous / next message</div>
+    <div><kbd>Space</kbd></div><div>scroll, then next unread message</div>
+    <div><kbd>↑</kbd> <kbd>↓</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd></div><div>scroll the message</div>
+    <div><kbd>Home</kbd> <kbd>End</kbd></div><div>first / last message</div>
+    <div><kbd>[</kbd> <kbd>]</kbd></div><div>previous / next area with unread mail</div>
+    <div><kbd>A</kbd></div><div>go to the area list (<kbd>Enter</kbd> opens)</div>
+    <div><kbd>P</kbd> <kbd>C</kbd></div><div>go to the original / to the first reply</div>
+    <div><kbd>E</kbd> or <kbd>Ins</kbd></div><div>new message</div>
+    <div><kbd>R</kbd></div><div>reply with quote</div>
+    <div><kbd>N</kbd></div><div>reply by netmail</div>
+    <div><kbd>F</kbd></div><div>forward</div>
+    <div><kbd>M</kbd></div><div>mark / unmark</div>
+    <div><kbd>U</kbd></div><div>mark unread</div>
+    <div><kbd>Shift+C</kbd></div><div>mark the whole area read (catch up)</div>
+    <div><kbd>V</kbd></div><div>show / hide kludges and SEEN-BY</div>
+    <div><kbd>/</kbd></div><div>filter the list</div>
+    <div><kbd>Ctrl+Enter</kbd></div><div>save the message you are writing</div>
+    <div><kbd>Esc</kbd></div><div>cancel / close</div>
+  </div>
+  <form method="dialog"><button class="btn">Close</button></form>
+</dialog>
+
+<div id="toast" class="toast" role="status" hidden></div>
+</body>
+</html>

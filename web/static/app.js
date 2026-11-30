@@ -1,0 +1,902 @@
+// moread: the page. Plain JavaScript, no build step.
+// Message text only ever reaches the page as text nodes (never innerHTML).
+'use strict';
+
+const $ = (sel) => document.querySelector(sel);
+const ROW_H = 28;
+const MONTHS = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+
+const state = {
+    me: null,
+    areas: [],
+    areaId: 0,
+    area: null,
+    msgs: [],       // the area's messages, in order
+    view: [],       // indexes into msgs after filtering
+    sel: -1,        // position in view
+    msg: null,      // the message shown
+    loadToken: 0,
+    showKludges: false,
+    filter: '',
+    areaCursor: 0,  // keyboard position in the area list
+    composing: null,
+    dirty: false,
+};
+
+// ---- API --------------------------------------------------------------------
+
+class HttpError extends Error {
+    constructor(status, msg) { super(msg); this.status = status; }
+}
+
+async function api(path, opts = {}) {
+    const o = { method: opts.method || 'GET', headers: { 'X-Moread': '1' }, credentials: 'same-origin' };
+    if (opts.body !== undefined) {
+        o.headers['Content-Type'] = 'application/json';
+        o.body = JSON.stringify(opts.body);
+    }
+    const r = await fetch(path, o);
+    let data = null;
+    try { data = await r.json(); } catch (e) { /* empty */ }
+    if (r.status === 401 && path !== '/api/login') {
+        showLogin();
+        throw new HttpError(401, 'login required');
+    }
+    if (!r.ok) throw new HttpError(r.status, (data && data.error) || r.statusText);
+    return data;
+}
+
+function toast(text, err = false) {
+    const t = $('#toast');
+    t.textContent = text;
+    t.classList.toggle('err', err);
+    t.hidden = false;
+    clearTimeout(toast.timer);
+    toast.timer = setTimeout(() => { t.hidden = true; }, err ? 5000 : 2500);
+}
+
+function el(tag, cls, text) {
+    const e = document.createElement(tag);
+    if (cls) e.className = cls;
+    if (text !== undefined) e.textContent = text;
+    return e;
+}
+
+// ---- Dates ------------------------------------------------------------------
+
+// The writer's own wall clock: FTN dates are local to the writer, so a
+// message shows the time its author saw.
+function wallClock(unix, tz) {
+    if (!unix) return null;
+    return new Date((unix + (tz || 0) * 60) * 1000);
+}
+const pad = (n) => String(n).padStart(2, '0');
+function fmtFull(unix, tz) {
+    const d = wallClock(unix, tz);
+    if (!d) return '';
+    let s = `${pad(d.getUTCDate())} ${MONTHS[d.getUTCMonth()]} ${String(d.getUTCFullYear()).slice(2)}  ${pad(d.getUTCHours())}:${pad(d.getUTCMinutes())}`;
+    if (tz !== null && tz !== undefined) {
+        const a = Math.abs(tz);
+        s += ` ${tz < 0 ? '-' : '+'}${pad(Math.floor(a / 60))}${pad(a % 60)}`;
+    }
+    return s;
+}
+function fmtShort(unix) {
+    if (!unix) return '';
+    const d = new Date(unix * 1000);
+    return `${pad(d.getDate())} ${MONTHS[d.getMonth()]} ${String(d.getFullYear()).slice(2)} ${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+const sameName = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().toLowerCase();
+
+// ---- Login ------------------------------------------------------------------
+
+function showLogin() {
+    $('#app').hidden = true;
+    $('#login').hidden = false;
+    $('#login-password').value = '';
+    $('#login-password').focus();
+}
+
+$('#login-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('#login-error').textContent = '';
+    try {
+        await api('/api/login', { method: 'POST', body: { password: $('#login-password').value } });
+        $('#login').hidden = true;
+        start();
+    } catch (err) {
+        $('#login-error').textContent = err.message;
+        $('#login-password').select();
+    }
+});
+
+$('#btn-logout').addEventListener('click', async () => {
+    try { await api('/api/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
+    showLogin();
+});
+
+// ---- Areas ------------------------------------------------------------------
+
+const KIND_ORDER = { netmail: 0, local: 1, echo: 2, bad: 3, dupe: 4 };
+
+function areaGroups() {
+    const groups = new Map();
+    const sorted = [...state.areas].sort((a, b) =>
+        (KIND_ORDER[a.kind] - KIND_ORDER[b.kind]) ||
+        (a.group || '').localeCompare(b.group || '') ||
+        a.tag.localeCompare(b.tag));
+    for (const a of sorted) {
+        let g;
+        switch (a.kind) {
+            case 'netmail': g = 'Netmail'; break;
+            case 'local': g = 'Local'; break;
+            case 'echo': g = a.group ? `Echomail · ${a.group}` : 'Echomail'; break;
+            default: g = 'System';
+        }
+        if (!groups.has(g)) groups.set(g, []);
+        groups.get(g).push(a);
+    }
+    return groups;
+}
+
+// The areas in the order they are shown (for keys).
+function areaOrder() {
+    return [...areaGroups().values()].flat();
+}
+
+function renderAreas() {
+    const box = $('#areas');
+    box.replaceChildren();
+    const order = areaOrder();
+    for (const [name, areas] of areaGroups()) {
+        box.append(el('div', 'area-group', name));
+        for (const a of areas) {
+            const row = el('div', 'area');
+            row.dataset.id = a.id;
+            row.title = a.description ? `${a.tag}: ${a.description}` : a.tag;
+            if (a.unread > 0) row.classList.add('unread');
+            if (a.id === state.areaId) row.classList.add('sel');
+            if (order[state.areaCursor] && order[state.areaCursor].id === a.id && document.activeElement === box) {
+                row.classList.add('sel');
+            }
+            row.append(el('span', 'tag', a.tag));
+            if (a.unread > 0) row.append(el('span', 'badge', String(a.unread)));
+            else row.append(el('span', 'count', a.count ? String(a.count) : ''));
+            box.append(row);
+        }
+    }
+}
+
+$('#areas').addEventListener('click', (e) => {
+    const row = e.target.closest('.area');
+    if (!row) return;
+    openArea(Number(row.dataset.id));
+    $('#sidebar').classList.remove('open');
+});
+
+async function loadAreas() {
+    state.areas = await api('/api/areas');
+    renderAreas();
+}
+
+function areaById(id) { return state.areas.find((a) => a.id === id); }
+
+// ---- Message list -------------------------------------------------------------
+
+function applyFilter() {
+    const f = state.filter.trim().toLowerCase();
+    state.view = [];
+    state.msgs.forEach((m, i) => {
+        if (!f || m.from.toLowerCase().includes(f) || m.to.toLowerCase().includes(f) || m.subject.toLowerCase().includes(f)) {
+            state.view.push(i);
+        }
+    });
+    $('#list-empty').hidden = state.view.length > 0;
+    $('#list-spacer').style.height = `${state.view.length * ROW_H}px`;
+}
+
+function renderList() {
+    const list = $('#list');
+    const rows = $('#list-rows');
+    const first = Math.max(0, Math.floor(list.scrollTop / ROW_H) - 5);
+    const last = Math.min(state.view.length, Math.ceil((list.scrollTop + list.clientHeight) / ROW_H) + 5);
+    rows.style.transform = `translateY(${first * ROW_H}px)`;
+    const frag = document.createDocumentFragment();
+    for (let v = first; v < last; v++) {
+        const i = state.view[v];
+        const m = state.msgs[i];
+        const row = el('div', 'row');
+        row.dataset.v = v;
+        if (!m.read) row.classList.add('unread');
+        if (v === state.sel) row.classList.add('sel');
+        if (state.me && sameName(m.to, state.me.name)) row.classList.add('tome');
+        const num = el('span', 'c-num');
+        if (m.marked) num.append(el('span', 'mk', '★ '));
+        num.append(document.createTextNode(String(i + 1)));
+        const subj = el('span', 'c-subj');
+        if (m.unsent) subj.append(el('span', 'tag-unsent', 'outbox'));
+        subj.append(document.createTextNode(m.subject));
+        row.append(num, el('span', 'c-from', m.from), el('span', 'c-to', m.to), subj, el('span', 'c-date', fmtShort(m.date)));
+        row.title = m.subject;
+        frag.append(row);
+    }
+    rows.replaceChildren(frag);
+}
+
+$('#list').addEventListener('scroll', () => requestAnimationFrame(renderList));
+window.addEventListener('resize', () => renderList());
+$('#list-rows').addEventListener('click', (e) => {
+    const row = e.target.closest('.row');
+    if (row) select(Number(row.dataset.v));
+});
+
+function ensureVisible(v) {
+    const list = $('#list');
+    const top = v * ROW_H;
+    if (top < list.scrollTop) list.scrollTop = top;
+    else if (top + ROW_H > list.scrollTop + list.clientHeight) list.scrollTop = top + ROW_H - list.clientHeight;
+}
+
+async function openArea(id, opts = {}) {
+    const data = await api(`/api/areas/${id}/messages`);
+    const changed = state.areaId !== id;
+    state.areaId = id;
+    state.area = data.area;
+    state.msgs = data.messages;
+    const order = areaOrder();
+    state.areaCursor = Math.max(0, order.findIndex((a) => a.id === id));
+    // Keep the area's counts in step with what the list says.
+    const a = areaById(id);
+    if (a) Object.assign(a, data.area);
+    renderAreas();
+    $('#crumb-area').textContent = data.area.tag;
+    $('#crumb-desc').textContent = data.area.description || '';
+    if (changed && !opts.keepFilter) {
+        state.filter = '';
+        $('#filter').value = '';
+    }
+    applyFilter();
+
+    // Where to open: the message asked for, else the first unread after
+    // the last-read one, else the last-read one, else the newest.
+    let target = -1;
+    const findV = (pred) => state.view.findIndex((i) => pred(state.msgs[i]));
+    if (opts.selectId) target = findV((m) => m.id === opts.selectId);
+    if (target < 0 && opts.keep && state.msg) target = findV((m) => m.id === state.msg.id);
+    if (target < 0) target = findV((m) => !m.read && m.id > data.area.last_id);
+    if (target < 0) target = findV((m) => !m.read);
+    if (target < 0 && data.area.last_id) target = findV((m) => m.id === data.area.last_id);
+    if (target < 0) target = state.view.length - 1;
+
+    if (changed) $('#list').scrollTop = 0;
+    if (target >= 0) {
+        const reload = !(opts.keep && state.msg && state.msgs[state.view[target]].id === state.msg.id);
+        await select(target, { reload });
+    } else {
+        state.sel = -1;
+        state.msg = null;
+        renderList();
+        showEmptyView();
+    }
+    updateStatus();
+}
+
+async function select(v, opts = {}) {
+    if (v < 0 || v >= state.view.length) return;
+    if (state.composing) return;
+    state.sel = v;
+    ensureVisible(v);
+    renderList();
+    if (opts.reload === false) return;
+    await loadMessage(state.msgs[state.view[v]].id);
+}
+
+// ---- One message --------------------------------------------------------------
+
+const ATTR_NAMES = [
+    [0x0001, 'Pvt'], [0x0002, 'Crash'], [0x0004, 'Rcvd'], [0x0008, 'Sent'], [0x0010, 'File'],
+    [0x0080, 'K/S'], [0x0100, 'Local'], [0x0200, 'Hold'], [0x0800, 'FReq'], [0x1000, 'RRq'],
+];
+
+function showEmptyView() {
+    $('#view').hidden = true;
+    $('#view-empty').hidden = false;
+}
+
+async function loadMessage(id) {
+    const token = ++state.loadToken;
+    const m = await api(`/api/messages/${id}`);
+    if (token !== state.loadToken) return; // a newer choice won
+    state.msg = m;
+    renderMessage(m);
+    if (!m.read) {
+        try {
+            await api(`/api/messages/${id}/read`, { method: 'POST' });
+            const row = state.msgs.find((x) => x.id === id);
+            if (row && !row.read) {
+                row.read = true;
+                const a = areaById(m.area_id);
+                if (a && a.unread > 0) a.unread--;
+                renderAreas();
+                renderList();
+            }
+        } catch (e) { /* not fatal */ }
+    }
+    updateStatus();
+}
+
+const URL_RE = /\b(https?:\/\/[^\s<>"')\]]+[^\s<>"')\].,;:!?])/g;
+
+function appendLinked(parent, text) {
+    let last = 0;
+    for (const match of text.matchAll(URL_RE)) {
+        if (match.index > last) parent.append(document.createTextNode(text.slice(last, match.index)));
+        const a = el('a', null, match[0]);
+        a.href = match[0];
+        a.target = '_blank';
+        a.rel = 'noopener noreferrer';
+        parent.append(a);
+        last = match.index + match[0].length;
+    }
+    if (last < text.length) parent.append(document.createTextNode(text.slice(last)));
+}
+
+function renderMessage(m) {
+    $('#view-empty').hidden = true;
+    $('#compose').hidden = true;
+    $('#view').hidden = false;
+
+    const v = state.sel;
+    $('#v-pos').textContent = v >= 0 ? `Msg ${state.view[v] + 1} of ${state.msgs.length}` : '';
+    const attrs = $('#v-attrs');
+    attrs.replaceChildren();
+    if (m.state === 'local') attrs.append(el('span', 'attr', 'Unsent'));
+    for (const [bit, name] of ATTR_NAMES) if (m.attr & bit) attrs.append(el('span', 'attr', name));
+
+    $('#v-from').textContent = m.from;
+    $('#v-faddr').textContent = m.orig_addr || '';
+    $('#v-to').textContent = m.to;
+    $('#v-taddr').textContent = m.dest_addr || '';
+    $('#v-subj').textContent = m.subject;
+    $('#v-date').textContent = fmtFull(m.date, m.tz);
+    $('#v-date').title = m.arrived ? `Arrived ${new Date(m.arrived * 1000).toLocaleString()}` : '';
+    $('#btn-mark').textContent = m.marked ? '★' : '☆';
+    $('#btn-mark').classList.toggle('on', m.marked);
+    $('#btn-delete').hidden = m.state !== 'local';
+
+    const thread = $('#v-thread');
+    thread.replaceChildren();
+    if (m.reply_to) {
+        const a = el('a', null, '↑ in reply to an earlier message');
+        a.dataset.goto = m.reply_to;
+        const parent = state.msgs.findIndex((x) => x.id === m.reply_to);
+        if (parent >= 0) a.textContent = `↑ in reply to #${parent + 1} from ${state.msgs[parent].from}`;
+        thread.append(a);
+    }
+    m.replies.forEach((id, n) => {
+        const idx = state.msgs.findIndex((x) => x.id === id);
+        const a = el('a', null, idx >= 0 ? `↓ reply #${idx + 1} from ${state.msgs[idx].from}` : `↓ reply ${n + 1}`);
+        a.dataset.goto = id;
+        thread.append(a);
+    });
+
+    const note = $('#v-note');
+    note.hidden = !m.reason;
+    note.textContent = m.reason ? `${m.orig_area ? m.orig_area + ': ' : ''}${m.reason}` : '';
+
+    const body = $('#v-body');
+    body.classList.toggle('hide-kludges', !state.showKludges);
+    const frag = document.createDocumentFragment();
+    for (const l of m.lines) {
+        const span = el('span', `ln ${l.k}${l.q ? ' q' + Math.min(4, ((l.q - 1) % 4) + 1) : ''}`);
+        if (l.k === 'kludge') span.textContent = '@' + l.t;
+        else if (l.k === 'body' || l.k === 'quote') appendLinked(span, l.t);
+        else span.textContent = l.t;
+        frag.append(span);
+    }
+    body.replaceChildren(frag);
+    body.scrollTop = 0;
+}
+
+$('#v-thread').addEventListener('click', (e) => {
+    const a = e.target.closest('a[data-goto]');
+    if (a) gotoMessage(Number(a.dataset.goto));
+});
+
+async function gotoMessage(id) {
+    let v = state.view.findIndex((i) => state.msgs[i].id === id);
+    if (v < 0 && state.filter) {
+        state.filter = '';
+        $('#filter').value = '';
+        applyFilter();
+        v = state.view.findIndex((i) => state.msgs[i].id === id);
+    }
+    if (v >= 0) return select(v);
+    toast('That message is not in this area.');
+}
+
+// ---- Actions on a message -------------------------------------------------------
+
+async function toggleMark() {
+    const m = state.msg;
+    if (!m) return;
+    await api(`/api/messages/${m.id}/flags`, { method: 'POST', body: { marked: !m.marked } });
+    m.marked = !m.marked;
+    const row = state.msgs.find((x) => x.id === m.id);
+    if (row) row.marked = m.marked;
+    $('#btn-mark').textContent = m.marked ? '★' : '☆';
+    $('#btn-mark').classList.toggle('on', m.marked);
+    renderList();
+}
+
+async function markUnread() {
+    const m = state.msg;
+    if (!m) return;
+    await api(`/api/messages/${m.id}/flags`, { method: 'POST', body: { read: false } });
+    const row = state.msgs.find((x) => x.id === m.id);
+    if (row && row.read) {
+        row.read = false;
+        const a = areaById(m.area_id);
+        if (a) a.unread++;
+    }
+    renderList();
+    renderAreas();
+    toast('Marked unread');
+}
+
+async function catchUp() {
+    if (!state.areaId) return;
+    if (!confirm(`Mark every message in ${state.area.tag} as read?`)) return;
+    await api(`/api/areas/${state.areaId}/read`, { method: 'POST' });
+    await loadAreas();
+    await openArea(state.areaId, { keep: true });
+}
+
+async function deleteUnsent() {
+    const m = state.msg;
+    if (!m || m.state !== 'local') return;
+    if (!confirm('Delete this message? It has not been sent yet.')) return;
+    await api(`/api/messages/${m.id}`, { method: 'DELETE' });
+    toast('Deleted');
+    state.msg = null;
+    await loadAreas();
+    await openArea(state.areaId);
+}
+
+function toggleKludges() {
+    state.showKludges = !state.showKludges;
+    $('#v-body').classList.toggle('hide-kludges', !state.showKludges);
+}
+
+function nextUnread() {
+    for (let v = state.sel + 1; v < state.view.length; v++) {
+        if (!state.msgs[state.view[v]].read) return select(v);
+    }
+    const next = nextAreaWithUnread(1, false);
+    toast(next ? `No more unread here. Press ] for ${next.tag}.` : 'No more unread mail.');
+}
+
+function nextAreaWithUnread(dir, open = true) {
+    const order = areaOrder();
+    const cur = order.findIndex((a) => a.id === state.areaId);
+    for (let k = 1; k <= order.length; k++) {
+        const a = order[(cur + dir * k + order.length * 2) % order.length];
+        if (a.unread > 0 && a.id !== state.areaId) {
+            if (open) openArea(a.id);
+            return a;
+        }
+    }
+    if (open) toast('No other area has unread mail.');
+    return null;
+}
+
+document.querySelector('.msg-toolbar').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-act]');
+    if (!b) return;
+    const act = b.dataset.act;
+    run(() => {
+        switch (act) {
+            case 'reply': return openCompose('reply');
+            case 'netreply': return openCompose('reply', { netmail: true });
+            case 'forward': return openCompose('forward');
+            case 'mark': return toggleMark();
+            case 'kludges': return toggleKludges();
+            case 'delete': return deleteUnsent();
+        }
+    });
+});
+
+// run reports failures of an action.
+async function run(fn) {
+    try { await fn(); } catch (e) { if (e.status !== 401) toast(e.message, true); }
+}
+
+// ---- Compose -----------------------------------------------------------------
+
+function writableAreas() {
+    return areaOrder().filter((a) => !a.read_only && (a.kind === 'echo' || a.kind === 'local' || a.kind === 'netmail'));
+}
+
+function setComposeArea(area, keepAddr) {
+    const f = $('#compose');
+    const netmail = area.kind === 'netmail';
+    f.classList.toggle('is-netmail', netmail);
+    if (!keepAddr) $('#c-faddr').value = area.aka || state.me.addresses[0] || '';
+    $('#c-oaddr').textContent = `(${$('#c-faddr').value})`;
+    if (!netmail && !$('#c-to').value.trim()) $('#c-to').value = 'All';
+}
+
+async function openCompose(mode, opts = {}) {
+    if (state.composing) return;
+    const q = new URLSearchParams({ mode });
+    if (mode !== 'new') {
+        if (!state.msg) return;
+        q.set('orig', state.msg.id);
+    }
+    if (opts.netmail) q.set('netmail', '1');
+    else if (opts.areaId || state.areaId) q.set('area', opts.areaId || state.areaId);
+
+    // An area you cannot write in (bad, dupe, read-only): start in netmail
+    // for a reply, or in the first writable area.
+    let cur = areaById(Number(q.get('area')));
+    if (cur && !writableAreas().some((a) => a.id === cur.id)) {
+        const w = mode === 'reply' ? writableAreas().find((a) => a.kind === 'netmail') : writableAreas()[0];
+        if (!w) { toast('There is no area you can write in.', true); return; }
+        q.set('area', w.id);
+    }
+    const d = await api(`/api/draft?${q}`);
+    state.composing = d;
+
+    const areaSel = $('#c-area');
+    areaSel.replaceChildren();
+    for (const a of writableAreas()) {
+        const o = el('option', null, a.tag);
+        o.value = a.id;
+        areaSel.append(o);
+    }
+    areaSel.value = d.area_id;
+    const faddr = $('#c-faddr');
+    faddr.replaceChildren();
+    for (const a of d.addresses) {
+        const o = el('option', null, a);
+        o.value = a;
+        faddr.append(o);
+    }
+    faddr.value = d.from_addr;
+
+    $('#c-title').textContent = { new: 'New message', reply: 'Reply', forward: 'Forward' }[mode] || 'Message';
+    $('#c-from').value = d.from;
+    $('#c-to').value = d.to;
+    $('#c-taddr').value = d.to_addr || '';
+    $('#c-subj').value = d.subject;
+    $('#c-origin').value = d.origin;
+    $('#c-tear').textContent = `moread ${state.me.version}`;
+    $('#c-body').value = d.body;
+    $('#c-pvt').checked = true;
+    $('#c-crash').checked = $('#c-hold').checked = $('#c-ks').checked = false;
+    $('#c-node').textContent = '';
+    $('#c-suggest').hidden = true;
+    setComposeArea(areaById(d.area_id) || { kind: d.netmail ? 'netmail' : 'echo', aka: d.from_addr }, true);
+    if (d.to_addr) lookupNode(d.to_addr);
+
+    $('#view').hidden = true;
+    $('#view-empty').hidden = true;
+    $('#compose').hidden = false;
+    state.dirty = false;
+
+    const body = $('#c-body');
+    if (d.netmail && !d.to_addr) $('#c-to').focus();
+    else if (mode === 'new' && !d.netmail) $('#c-subj').focus();
+    else if (mode === 'forward') $('#c-to').select();
+    else {
+        body.focus();
+        let pos = d.body.length;
+        if (d.cursor >= 0) {
+            const lines = d.body.split('\n');
+            pos = lines.slice(0, d.cursor).reduce((n, l) => n + l.length + 1, 0);
+        }
+        body.setSelectionRange(pos, pos);
+        // Put the cursor's line in view.
+        const lineH = parseFloat(getComputedStyle(body).lineHeight) || 19;
+        body.scrollTop = Math.max(0, (d.cursor >= 0 ? d.cursor : 0) * lineH - 60);
+    }
+    updateStatus();
+}
+
+function closeCompose(force) {
+    if (!state.composing) return;
+    if (!force && state.dirty && !confirm('Throw away this message?')) return;
+    state.composing = null;
+    state.dirty = false;
+    $('#compose').hidden = true;
+    if (state.msg) {
+        $('#view').hidden = false;
+        $('#v-body').focus();
+    } else showEmptyView();
+    updateStatus();
+}
+
+$('#compose').addEventListener('input', () => { state.dirty = true; });
+$('#c-cancel').addEventListener('click', () => closeCompose());
+$('#c-area').addEventListener('change', () => setComposeArea(areaById(Number($('#c-area').value))));
+$('#c-faddr').addEventListener('change', () => { $('#c-oaddr').textContent = `(${$('#c-faddr').value})`; });
+$('#btn-new').addEventListener('click', () => run(() => openCompose('new')));
+
+$('#compose').addEventListener('submit', (e) => { e.preventDefault(); run(saveCompose); });
+
+async function saveCompose() {
+    const d = state.composing;
+    if (!d) return;
+    const areaId = Number($('#c-area').value);
+    const area = areaById(areaId);
+    const req = {
+        area_id: areaId,
+        from: $('#c-from').value,
+        from_addr: $('#c-faddr').value,
+        to: $('#c-to').value,
+        to_addr: $('#c-taddr').value,
+        subject: $('#c-subj').value,
+        body: $('#c-body').value,
+        origin: $('#c-origin').value,
+        orig_id: d.orig_id || 0,
+        private: $('#c-pvt').checked,
+        crash: $('#c-crash').checked,
+        hold: $('#c-hold').checked,
+        kill_sent: $('#c-ks').checked,
+    };
+    if (!req.subject.trim() && !confirm('Send without a subject?')) return;
+    const res = await api('/api/messages', { method: 'POST', body: req });
+    toast(state.me.scan ? `Saved to ${area.tag}; sending.` : `Saved to ${area.tag}; it goes out with the next scan.`);
+    closeCompose(true);
+    await loadAreas();
+    if (res.area_id === state.areaId) await openArea(state.areaId, { selectId: res.id, keepFilter: true });
+}
+
+// Nodelist: suggestions while typing a name, and who an address is.
+let suggestTimer = 0;
+$('#c-to').addEventListener('input', () => {
+    if (!$('#compose').classList.contains('is-netmail') || !state.me.nodelist) return;
+    clearTimeout(suggestTimer);
+    const q = $('#c-to').value.trim();
+    if (q.length < 3) { $('#c-suggest').hidden = true; return; }
+    suggestTimer = setTimeout(() => run(async () => {
+        const nodes = await api(`/api/nodes?q=${encodeURIComponent(q)}`);
+        const box = $('#c-suggest');
+        box.replaceChildren();
+        for (const n of nodes) {
+            const row = el('div');
+            row.append(el('span', 'a', n.address), el('span', null, n.sysop), el('span', 'muted', `${n.name}, ${n.location}`));
+            row.addEventListener('mousedown', (e) => {
+                e.preventDefault();
+                $('#c-to').value = n.sysop;
+                $('#c-taddr').value = n.address;
+                box.hidden = true;
+                showNode(n);
+                state.dirty = true;
+            });
+            box.append(row);
+        }
+        box.hidden = nodes.length === 0;
+    }), 250);
+});
+$('#c-to').addEventListener('blur', () => setTimeout(() => { $('#c-suggest').hidden = true; }, 150));
+$('#c-taddr').addEventListener('change', () => lookupNode($('#c-taddr').value));
+
+function showNode(n) {
+    $('#c-node').textContent = n ? `${n.name} · ${n.location} · ${n.sysop}${n.status ? ' · ' + n.status : ''}` : '';
+}
+async function lookupNode(addr) {
+    if (!state.me.nodelist || !addr.trim()) { showNode(null); return; }
+    try {
+        const nodes = await api(`/api/nodes?q=${encodeURIComponent(addr.trim())}`);
+        if (nodes.length) showNode(nodes[0]);
+        else $('#c-node').textContent = 'Not in the nodelist.';
+    } catch (e) { showNode(null); }
+}
+
+$('#c-body').addEventListener('keyup', updateCaret);
+$('#c-body').addEventListener('click', updateCaret);
+function updateCaret() {
+    const b = $('#c-body');
+    const before = b.value.slice(0, b.selectionStart);
+    const line = before.split('\n').length;
+    const col = before.length - before.lastIndexOf('\n');
+    $('#c-pos').textContent = `Line ${line}, Col ${col}`;
+}
+
+// ---- Status bar --------------------------------------------------------------
+
+function updateStatus() {
+    const left = [];
+    if (state.area) {
+        left.push(state.area.tag);
+        if (state.sel >= 0) left.push(`Msg ${state.view[state.sel] + 1}/${state.msgs.length}`);
+        const a = areaById(state.areaId);
+        if (a && a.unread) left.push(`${a.unread} unread`);
+        if (state.filter) left.push(`filter: ${state.view.length} shown`);
+    }
+    if (state.composing) left.push('Writing — Ctrl+Enter saves, Esc cancels');
+    $('#st-left').textContent = left.join('  ·  ');
+    if (state.me) $('#st-right').textContent = `${state.me.name}, ${state.me.addresses[0] || ''}  ·  ? keys  ·  moread ${state.me.version}`;
+}
+
+// ---- Keys --------------------------------------------------------------------
+
+function inField(t) {
+    return t && (t.tagName === 'INPUT' || t.tagName === 'TEXTAREA' || t.tagName === 'SELECT' || t.isContentEditable);
+}
+
+document.addEventListener('keydown', (e) => {
+    if ($('#app').hidden || $('#help').open) return;
+
+    if (state.composing) {
+        if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
+            e.preventDefault();
+            $('#compose').requestSubmit();
+        } else if (e.key === 'Escape') {
+            if (!$('#c-suggest').hidden) { $('#c-suggest').hidden = true; return; }
+            e.preventDefault();
+            closeCompose();
+        }
+        return;
+    }
+    if (inField(e.target)) {
+        if (e.key === 'Escape' || (e.target.id === 'filter' && e.key === 'Enter')) {
+            e.preventDefault();
+            e.target.blur();
+            $('#list').focus();
+        }
+        return;
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return;
+
+    // The area list has its own keys while it has the focus.
+    if (document.activeElement === $('#areas')) {
+        const order = areaOrder();
+        if (e.key === 'ArrowDown' || e.key === 'j') { state.areaCursor = Math.min(order.length - 1, state.areaCursor + 1); renderAreas(); scrollAreaCursor(); e.preventDefault(); return; }
+        if (e.key === 'ArrowUp' || e.key === 'k') { state.areaCursor = Math.max(0, state.areaCursor - 1); renderAreas(); scrollAreaCursor(); e.preventDefault(); return; }
+        if (e.key === 'Enter' || e.key === 'ArrowRight') {
+            const a = order[state.areaCursor];
+            if (a) run(async () => { await openArea(a.id); $('#v-body').focus(); });
+            e.preventDefault();
+            return;
+        }
+    }
+
+    const body = $('#v-body');
+    const page = body.clientHeight * 0.9;
+    const k = e.key;
+    let handled = true;
+    switch (k) {
+        case 'ArrowRight': case 'j': select(state.sel + 1); break;
+        case 'ArrowLeft': case 'k': select(state.sel - 1); break;
+        case 'ArrowDown': body.scrollBy(0, 40); break;
+        case 'ArrowUp': body.scrollBy(0, -40); break;
+        case 'PageDown': body.scrollBy(0, page); break;
+        case 'PageUp': body.scrollBy(0, -page); break;
+        case 'Home': select(0); break;
+        case 'End': select(state.view.length - 1); break;
+        case ' ':
+            if (!$('#view').hidden && body.scrollTop + body.clientHeight < body.scrollHeight - 4) body.scrollBy(0, page);
+            else nextUnread();
+            break;
+        case ']': nextAreaWithUnread(1); break;
+        case '[': nextAreaWithUnread(-1); break;
+        case 'a': case 'A': $('#areas').focus(); renderAreas(); scrollAreaCursor(); break;
+        case 'r': case 'R': run(() => openCompose('reply')); break;
+        case 'n': case 'N': run(() => openCompose('reply', { netmail: true })); break;
+        case 'f': case 'F': run(() => openCompose('forward')); break;
+        case 'e': case 'E': case 'Insert': run(() => openCompose('new')); break;
+        case 'm': case 'M': run(toggleMark); break;
+        case 'u': case 'U': run(markUnread); break;
+        case 'C': run(catchUp); break;
+        case 'c': if (state.msg && state.msg.replies.length) gotoMessage(state.msg.replies[0]); break;
+        case 'p': case 'P': if (state.msg && state.msg.reply_to) gotoMessage(state.msg.reply_to); break;
+        case 'v': case 'V': toggleKludges(); break;
+        case 'Delete': run(deleteUnsent); break;
+        case '/': $('#filter').focus(); break;
+        case '?': $('#help').showModal(); break;
+        default: handled = false;
+    }
+    if (handled) e.preventDefault();
+});
+
+function scrollAreaCursor() {
+    const order = areaOrder();
+    const a = order[state.areaCursor];
+    if (!a) return;
+    const row = $(`#areas .area[data-id="${a.id}"]`);
+    if (row) row.scrollIntoView({ block: 'nearest' });
+}
+$('#areas').addEventListener('blur', () => renderAreas());
+
+$('#filter').addEventListener('input', () => {
+    state.filter = $('#filter').value;
+    const keepId = state.msg && state.msg.id;
+    applyFilter();
+    state.sel = state.view.findIndex((i) => state.msgs[i].id === keepId);
+    $('#list').scrollTop = 0;
+    if (state.sel >= 0) ensureVisible(state.sel);
+    renderList();
+    updateStatus();
+});
+
+$('#btn-help').addEventListener('click', () => $('#help').showModal());
+$('#toggle-sidebar').addEventListener('click', () => $('#sidebar').classList.toggle('open'));
+
+// ---- Theme and splitter ----------------------------------------------------------
+
+(function theme() {
+    const sel = $('#theme');
+    sel.value = localStorage.getItem('moread-theme') || 'auto';
+    sel.addEventListener('change', () => {
+        const t = sel.value;
+        if (t === 'auto') {
+            localStorage.removeItem('moread-theme');
+            document.documentElement.removeAttribute('data-theme');
+        } else {
+            localStorage.setItem('moread-theme', t);
+            document.documentElement.setAttribute('data-theme', t);
+        }
+        sel.blur();
+    });
+})();
+
+(function splitter() {
+    const main = document.querySelector('.main');
+    const saved = localStorage.getItem('moread-list-h');
+    if (saved) main.style.setProperty('--list-h', saved);
+    $('#splitter').addEventListener('pointerdown', (e) => {
+        e.preventDefault();
+        const rect = main.getBoundingClientRect();
+        const move = (ev) => {
+            const pct = Math.min(80, Math.max(12, ((ev.clientY - rect.top) / rect.height) * 100));
+            main.style.setProperty('--list-h', `${pct.toFixed(1)}%`);
+            renderList();
+        };
+        const up = () => {
+            window.removeEventListener('pointermove', move);
+            window.removeEventListener('pointerup', up);
+            localStorage.setItem('moread-list-h', main.style.getPropertyValue('--list-h'));
+        };
+        window.addEventListener('pointermove', move);
+        window.addEventListener('pointerup', up);
+    });
+})();
+
+// ---- Start and refresh -------------------------------------------------------------
+
+async function refresh() {
+    if (state.composing || $('#app').hidden) return;
+    const before = areaById(state.areaId);
+    const beforeCount = before ? before.count : 0;
+    await loadAreas();
+    const after = areaById(state.areaId);
+    if (after && after.count !== beforeCount) {
+        await openArea(state.areaId, { keep: true, keepFilter: true });
+    }
+    updateStatus();
+}
+
+async function start() {
+    try {
+        state.me = await api('/api/me');
+    } catch (e) {
+        if (e.status !== 401) toast(e.message, true);
+        return;
+    }
+    $('#app').hidden = false;
+    $('#foot-tear').textContent = `--- moread ${state.me.version}`;
+    $('#foot-origin').textContent = ` * Origin: ${state.me.origin || ''} (${state.me.addresses[0] || ''})`;
+    await loadAreas();
+    // Open the first area with unread mail, netmail first.
+    const first = areaOrder().find((a) => a.unread > 0) || areaOrder()[0];
+    if (first) await openArea(first.id);
+    updateStatus();
+    $('#list').focus();
+    clearInterval(start.timer);
+    start.timer = setInterval(() => run(refresh), 60000);
+}
+
+start();

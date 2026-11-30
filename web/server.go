@@ -1,0 +1,130 @@
+// Package web serves moread's page and its JSON API.
+package web
+
+import (
+	"context"
+	"embed"
+	"encoding/json"
+	"io/fs"
+	"log"
+	"net/http"
+	"os/exec"
+	"strings"
+	"time"
+
+	"github.com/uncleeugene/moread/compose"
+	"github.com/uncleeugene/moread/config"
+	"github.com/uncleeugene/moread/store"
+)
+
+//go:embed static
+var staticFiles embed.FS
+
+// Server is the web application.
+type Server struct {
+	cfg     *config.Config
+	st      *store.Store
+	tpl     compose.Template
+	auth    *auth
+	version string
+	scans   chan struct{}
+}
+
+// New makes the server.
+func New(cfg *config.Config, st *store.Store, tpl compose.Template, version string) *Server {
+	s := &Server{
+		cfg: cfg, st: st, tpl: tpl, version: version,
+		auth:  newAuth(cfg.PasswordHash, cfg.SessionSecret, cfg.SessionDays, cfg.SecureCookie),
+		scans: make(chan struct{}, 1),
+	}
+	if len(cfg.ScanCommand) > 0 {
+		go s.scanLoop()
+	}
+	return s
+}
+
+// Handler returns the HTTP handler.
+func (s *Server) Handler() http.Handler {
+	api := http.NewServeMux()
+	api.HandleFunc("GET /api/me", s.handleMe)
+	api.HandleFunc("GET /api/areas", s.handleAreas)
+	api.HandleFunc("GET /api/areas/{id}/messages", s.handleAreaMessages)
+	api.HandleFunc("POST /api/areas/{id}/read", s.handleAreaRead)
+	api.HandleFunc("GET /api/messages/{id}", s.handleMessage)
+	api.HandleFunc("POST /api/messages/{id}/read", s.handleMessageRead)
+	api.HandleFunc("POST /api/messages/{id}/flags", s.handleMessageFlags)
+	api.HandleFunc("DELETE /api/messages/{id}", s.handleMessageDelete)
+	api.HandleFunc("GET /api/draft", s.handleDraft)
+	api.HandleFunc("POST /api/messages", s.handleSave)
+	api.HandleFunc("GET /api/nodes", s.handleNodes)
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Moread") != "1" {
+			httpError(w, http.StatusForbidden, "missing X-Moread header")
+			return
+		}
+		s.auth.handleLogin(w, r)
+	})
+	mux.Handle("POST /api/logout", s.auth.require(http.HandlerFunc(s.auth.handleLogout)))
+	mux.Handle("/api/", s.auth.require(api))
+
+	static, _ := fs.Sub(staticFiles, "static")
+	files := http.FileServerFS(static)
+	mux.Handle("/", http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Cache-Control", "no-cache")
+		files.ServeHTTP(w, r)
+	}))
+	return securityHeaders(mux)
+}
+
+func securityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h := w.Header()
+		h.Set("Content-Security-Policy", "default-src 'self'; img-src 'self' data:; style-src 'self'; script-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'")
+		h.Set("X-Content-Type-Options", "nosniff")
+		h.Set("Referrer-Policy", "no-referrer")
+		h.Set("X-Frame-Options", "DENY")
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requestScan asks for the scan command to run; requests while it runs
+// are folded into one more run.
+func (s *Server) requestScan() {
+	if len(s.cfg.ScanCommand) == 0 {
+		return
+	}
+	select {
+	case s.scans <- struct{}{}:
+	default:
+	}
+}
+
+func (s *Server) scanLoop() {
+	for range s.scans {
+		// Give a quick second message a moment to join the same run.
+		time.Sleep(2 * time.Second)
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+		out, err := exec.CommandContext(ctx, s.cfg.ScanCommand[0], s.cfg.ScanCommand[1:]...).CombinedOutput()
+		cancel()
+		if err != nil {
+			log.Printf("scan command failed: %v: %s", err, strings.TrimSpace(string(out)))
+		} else {
+			log.Printf("scan command done")
+		}
+	}
+}
+
+func writeJSON(w http.ResponseWriter, v any) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	json.NewEncoder(w).Encode(v)
+}
+
+func httpError(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.Header().Set("Cache-Control", "no-store")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}

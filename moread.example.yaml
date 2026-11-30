@@ -1,0 +1,55 @@
+# moread configuration example
+# ============================
+# Copy to moread.yaml and adapt. Relative paths are taken from the
+# directory of this file. The file holds your password hash and session
+# secret: keep it readable by its owner only (chmod 600 moread.yaml).
+
+# Where the web server listens. Keep it on 127.0.0.1 and put a reverse
+# proxy with HTTPS in front to reach it from elsewhere; in Docker, listen
+# on 0.0.0.0:8090 and let the port mapping decide who can connect.
+listen: 127.0.0.1:8090
+
+# The motoss message base (paths.message_base in motoss.yaml).
+message_base: /home/ftn/.data/mail/msgbase.sqlite
+# Optional. motoss's nodelist index (nodelist.sqlite in paths.nodelist_dir):
+# looks up addresses and sysop names when you write netmail.
+nodelist_index: /home/ftn/.data/nodelist/nodelist.sqlite
+
+# You: the From of your messages.
+name: Eugene Erokhin
+# Optional. Whose read marks and last-read positions are kept. Default:
+# name. gossiped keeps them under its username, so with the same name both
+# editors share them.
+#reader: Eugene Erokhin
+# Optional. Your main address. Default: the system address recorded in the
+# message base. Areas with an AKA in the base write from that AKA.
+#address: 2:5083/85
+
+# The origin line of your echomail (you can change it for each message).
+origin: Jazz Station, Almaty
+# Optional. Text after "--- " (default: "moread <version>").
+#tearline: ""
+# Optional. The character set of messages that do not say theirs, in areas
+# without a default_charset; also what you write in there. Text it cannot
+# hold goes out as UTF-8. Default: CP866.
+#charset: CP866
+# Optional. A GoldED-style template (gossiped.tpl works). Default: built in.
+#template: gossiped.tpl
+# Optional. Wrap quoted lines at this width; 0 turns wrapping off.
+#quote_margin: 72
+
+# Login. Make the hash with:  moread passwd
+password_hash: '$2a$10$replace.this.with.the.output.of.moread.passwd.........'
+# Optional. Signs login cookies so that logins survive a restart. Any long
+# random string, e.g. from:  openssl rand -hex 32
+#session_secret: ""
+# Optional. How long a login lasts, in days (default 30).
+#session_days: 30
+# Set when moread is reached over HTTPS, so the cookie is never sent in
+# the clear.
+#secure_cookie: true
+
+# Optional. Run after you save a message, so that it goes out at once
+# instead of with the next scheduled scan. Only works where motoss is
+# installed next to moread (in the same container).
+#scan_command: [motoss, -c, /home/ftn/motoss.yaml, scan]

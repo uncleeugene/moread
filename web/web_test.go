@@ -1,0 +1,352 @@
+package web
+
+import (
+	"bytes"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/cookiejar"
+	"net/http/httptest"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"golang.org/x/text/encoding/charmap"
+
+	"github.com/uncleeugene/moread/compose"
+	"github.com/uncleeugene/moread/config"
+	"github.com/uncleeugene/moread/store"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgbase/sqlitebase"
+)
+
+func cp866(s string) []byte {
+	b, err := charmap.CodePage866.NewEncoder().Bytes([]byte(s))
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+type fixture struct {
+	t       *testing.T
+	srv     *httptest.Server
+	client  *http.Client
+	base    *sqlitebase.Base
+	echoID  int64
+	netID   int64
+	origID  int64
+	netmail int64
+}
+
+func setup(t *testing.T) *fixture {
+	t.Helper()
+	dir := t.TempDir()
+	path := filepath.Join(dir, "msgbase.sqlite")
+	base, err := sqlitebase.Open(path, sqlitebase.Options{Create: true, SystemAddress: "2:5083/85", CreatedBy: "test"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { base.Close() })
+	f := &fixture{t: t, base: base}
+
+	net := &msgbase.Area{Tag: "NETMAIL", Kind: msgbase.Netmail, CreatedAt: time.Now()}
+	echo := &msgbase.Area{Tag: "RU.TEST", Kind: msgbase.Echo, DefaultCharset: "CP866", Description: "Тесты", CreatedAt: time.Now()}
+	bad := &msgbase.Area{Tag: "BAD", Kind: msgbase.Bad, CreatedAt: time.Now()}
+	for _, a := range []*msgbase.Area{net, echo, bad} {
+		if err := base.CreateArea(a); err != nil {
+			t.Fatal(err)
+		}
+	}
+	f.echoID, f.netID = echo.ID, net.ID
+
+	// An echomail message as tossed: CP866 without CHRS (the area's default
+	// covers it), with a quote, tearline, origin, SEEN-BY and PATH.
+	text := bytes.Join([][]byte{
+		[]byte("\x01MSGID: 2:5020/1 0badf00d"),
+		[]byte("\x01TZUTC: 0300"),
+		cp866("Привет, All!"),
+		cp866(" ЕЕ> старая цитата"),
+		[]byte(""),
+		[]byte("--- GoldED+/W32 1.1.5"),
+		cp866(" * Origin: Где-то в Москве (2:5020/1)"),
+		[]byte("SEEN-BY: 5020/1 5083/85"),
+		[]byte("\x01PATH: 5020/1"),
+		nil,
+	}, []byte("\r"))
+	tz := 180
+	orig := &msgbase.Message{
+		AreaID: echo.ID, From: cp866("Иван Петров"), To: []byte("All"), Subject: cp866("Проверка"),
+		OrigAddr: "2:5020/1", WrittenAt: time.Date(2026, 11, 27, 11, 2, 0, 0, time.UTC), TZOffset: &tz,
+		Text: text, MsgID: "2:5020/1 0badf00d", State: msgbase.Received, FromLink: "2:5020/1",
+	}
+	if err := base.Add(orig); err != nil {
+		t.Fatal(err)
+	}
+	f.origID = orig.ID
+
+	nm := &msgbase.Message{
+		AreaID: net.ID, From: []byte("Ivan Petrov"), To: []byte("Eugene Erokhin"), Subject: []byte("hi"),
+		OrigAddr: "2:5020/1", DestAddr: "2:5083/85", WrittenAt: time.Now(), Attr: 0x0001,
+		Text: []byte("\x01INTL 2:5083/85 2:5020/1\r\x01MSGID: 2:5020/1 0000beef\rhello\r"), MsgID: "2:5020/1 0000beef",
+		State: msgbase.Received,
+	}
+	if err := base.Add(nm); err != nil {
+		t.Fatal(err)
+	}
+	f.netmail = nm.ID
+
+	hash, err := HashPassword("secret-password")
+	if err != nil {
+		t.Fatal(err)
+	}
+	margin := 72
+	cfg := &config.Config{
+		MessageBase: path, Name: "Eugene Erokhin", Reader: "Eugene Erokhin", Origin: "Jazz Station",
+		Charset: "CP866", QuoteMargin: &margin, PasswordHash: hash, SessionDays: 1,
+	}
+	st, err := store.Open(path, "", cfg.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { st.Close() })
+	tpl, _ := compose.LoadTemplate("")
+	f.srv = httptest.NewServer(New(cfg, st, tpl, "test").Handler())
+	t.Cleanup(f.srv.Close)
+	jar, _ := cookiejar.New(nil)
+	f.client = &http.Client{Jar: jar}
+	return f
+}
+
+// do sends a request and decodes the JSON answer into out.
+func (f *fixture) do(method, path string, body any, out any, header bool) int {
+	f.t.Helper()
+	var rd io.Reader
+	if body != nil {
+		b, _ := json.Marshal(body)
+		rd = bytes.NewReader(b)
+	}
+	req, _ := http.NewRequest(method, f.srv.URL+path, rd)
+	if header {
+		req.Header.Set("X-Moread", "1")
+	}
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	resp, err := f.client.Do(req)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(resp.Body)
+	if out != nil && resp.StatusCode < 300 {
+		if err := json.Unmarshal(data, out); err != nil {
+			f.t.Fatalf("%s %s: %v: %s", method, path, err, data)
+		}
+	}
+	return resp.StatusCode
+}
+
+func (f *fixture) login() {
+	f.t.Helper()
+	if code := f.do("POST", "/api/login", map[string]string{"password": "secret-password"}, nil, true); code != 200 {
+		f.t.Fatalf("login: %d", code)
+	}
+}
+
+func TestAuth(t *testing.T) {
+	f := setup(t)
+	if code := f.do("GET", "/api/me", nil, nil, true); code != 401 {
+		t.Errorf("me without login: %d", code)
+	}
+	if code := f.do("POST", "/api/login", map[string]string{"password": "secret-password"}, nil, false); code != 403 {
+		t.Errorf("login without X-Moread: %d", code)
+	}
+	if code := f.do("POST", "/api/login", map[string]string{"password": "wrong"}, nil, true); code != 401 {
+		t.Errorf("wrong password: %d", code)
+	}
+	f.login()
+	var me map[string]any
+	if code := f.do("GET", "/api/me", nil, &me, false); code != 200 || me["name"] != "Eugene Erokhin" {
+		t.Errorf("me: %d %v", code, me)
+	}
+	if code := f.do("POST", "/api/areas/1/read", nil, nil, false); code != 403 {
+		t.Errorf("POST without X-Moread after login: %d", code)
+	}
+	// The page itself is served without a login, with a strict CSP.
+	resp, err := http.Get(f.srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || !strings.Contains(resp.Header.Get("Content-Security-Policy"), "script-src 'self'") {
+		t.Errorf("index: %d %q", resp.StatusCode, resp.Header.Get("Content-Security-Policy"))
+	}
+}
+
+func TestReadAndReply(t *testing.T) {
+	f := setup(t)
+	f.login()
+
+	var areas []areaJSON
+	f.do("GET", "/api/areas", nil, &areas, false)
+	var echo areaJSON
+	for _, a := range areas {
+		if a.ID == f.echoID {
+			echo = a
+		}
+	}
+	if echo.Count != 1 || echo.Unread != 1 || echo.Description != "Тесты" {
+		t.Fatalf("echo area: %+v", echo)
+	}
+
+	var list struct{ Messages []rowJSON }
+	f.do("GET", "/api/areas/"+itoa(f.echoID)+"/messages", nil, &list, false)
+	if len(list.Messages) != 1 || list.Messages[0].From != "Иван Петров" || list.Messages[0].Subject != "Проверка" {
+		t.Fatalf("list: %+v", list.Messages)
+	}
+
+	var m messageJSON
+	f.do("GET", "/api/messages/"+itoa(f.origID), nil, &m, false)
+	kinds := []string{}
+	for _, l := range m.Lines {
+		kinds = append(kinds, l.Kind)
+	}
+	wantKinds := "kludge kludge body quote body tearline origin seenby kludge"
+	if strings.Join(kinds, " ") != wantKinds {
+		t.Errorf("line kinds: %v, want %s", kinds, wantKinds)
+	}
+	if m.Lines[2].Text != "Привет, All!" || m.Lines[6].Text != " * Origin: Где-то в Москве (2:5020/1)" || m.Lines[0].Text != "MSGID: 2:5020/1 0badf00d" {
+		t.Errorf("decoded lines: %+v", m.Lines)
+	}
+	if m.Read {
+		t.Error("message read before it was opened")
+	}
+
+	f.do("POST", "/api/messages/"+itoa(f.origID)+"/read", nil, nil, true)
+	f.do("GET", "/api/areas", nil, &areas, false)
+	for _, a := range areas {
+		if a.ID == f.echoID && (a.Unread != 0 || a.LastID != f.origID) {
+			t.Errorf("after reading: %+v", a)
+		}
+	}
+
+	// Reply in the echo.
+	var d draftJSON
+	f.do("GET", "/api/draft?mode=reply&orig="+itoa(f.origID), nil, &d, false)
+	if d.AreaID != f.echoID || d.To != "Иван Петров" || d.Subject != "Re: Проверка" || d.Netmail {
+		t.Fatalf("draft: %+v", d)
+	}
+	for _, want := range []string{"Hello Иван!", " ИП> Привет, All!", " ЕЕ>> старая цитата", "27 Nov 26 14:02:00, Иван Петров wrote to All:"} {
+		if !strings.Contains(d.Body, want) {
+			t.Errorf("draft body lacks %q:\n%s", want, d.Body)
+		}
+	}
+	if strings.Contains(d.Body, "Origin") || strings.Contains(d.Body, "SEEN-BY") || strings.Contains(d.Body, "GoldED") {
+		t.Errorf("draft quotes control lines:\n%s", d.Body)
+	}
+
+	var saved struct{ ID, AreaID int64 }
+	code := f.do("POST", "/api/messages", saveRequest{
+		AreaID: f.echoID, To: d.To, Subject: d.Subject, Body: d.Body + "\nОтвет.", OrigID: f.origID,
+	}, &saved, true)
+	if code != 200 {
+		t.Fatalf("save: %d", code)
+	}
+	got, err := f.base.Get(saved.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.State != msgbase.LocalNew || got.Reply != "2:5020/1 0badf00d" || got.ReplyToID != f.origID ||
+		got.Charset != "CP866" || got.OrigAddr != "2:5083/85" || !bytes.Equal(got.To, cp866("Иван Петров")) {
+		t.Errorf("saved message: state %q reply %q reply_to %d charset %q orig %q to % x",
+			got.State, got.Reply, got.ReplyToID, got.Charset, got.OrigAddr, got.To)
+	}
+	if !bytes.Contains(got.Text, cp866("Ответ.")) || !bytes.Contains(got.Text, []byte(" * Origin: Jazz Station (2:5083/85)\r")) {
+		t.Errorf("saved text: %q", got.Text)
+	}
+	pending, _ := f.base.Pending()
+	if len(pending) != 1 || pending[0].ID != saved.ID {
+		t.Errorf("pending for export: %d", len(pending))
+	}
+
+	// The original now lists the reply.
+	f.do("GET", "/api/messages/"+itoa(f.origID), nil, &m, false)
+	if len(m.Replies) != 1 || m.Replies[0] != saved.ID {
+		t.Errorf("replies: %v", m.Replies)
+	}
+
+	// An unsent message can be deleted; a received one cannot.
+	if code := f.do("DELETE", "/api/messages/"+itoa(f.origID), nil, nil, true); code != 409 {
+		t.Errorf("delete received: %d", code)
+	}
+	if code := f.do("DELETE", "/api/messages/"+itoa(saved.ID), nil, nil, true); code != 200 {
+		t.Errorf("delete unsent: %d", code)
+	}
+}
+
+func TestNetmail(t *testing.T) {
+	f := setup(t)
+	f.login()
+
+	// Reading netmail to you sets the received bit.
+	f.do("POST", "/api/messages/"+itoa(f.netmail)+"/read", nil, nil, true)
+	nm, _ := f.base.Get(f.netmail)
+	if nm.Attr&compose.AttrReceived == 0 {
+		t.Errorf("received bit not set: %x", nm.Attr)
+	}
+
+	// Reply to the echo message by netmail.
+	var d draftJSON
+	f.do("GET", "/api/draft?mode=reply&netmail=1&orig="+itoa(f.origID), nil, &d, false)
+	if d.AreaID != f.netID || !d.Netmail || d.ToAddr != "2:5020/1" {
+		t.Fatalf("netmail draft: %+v", d)
+	}
+	var saved struct{ ID int64 }
+	req := saveRequest{AreaID: f.netID, To: d.To, ToAddr: d.ToAddr, Subject: d.Subject, Body: "hi", OrigID: f.origID, Private: true, Crash: true}
+	if code := f.do("POST", "/api/messages", req, &saved, true); code != 200 {
+		t.Fatalf("save netmail: %d", code)
+	}
+	got, _ := f.base.Get(saved.ID)
+	if got.DestAddr != "2:5020/1" || got.Attr != compose.AttrLocal|compose.AttrPrivate|compose.AttrCrash ||
+		!bytes.Contains(got.Text, []byte("\x01INTL 2:5020/1 2:5083/85\r")) || got.ReplyToID != 0 {
+		t.Errorf("netmail: dest %q attr %x reply_to %d text %q", got.DestAddr, got.Attr, got.ReplyToID, got.Text)
+	}
+
+	// Two messages in the same second get different MSGIDs.
+	var second struct{ ID int64 }
+	f.do("POST", "/api/messages", req, &second, true)
+	g2, _ := f.base.Get(second.ID)
+	if g2.MsgID == got.MsgID {
+		t.Errorf("MSGID repeated: %q", g2.MsgID)
+	}
+
+	// Bad requests.
+	bad := req
+	bad.ToAddr = "nonsense"
+	if code := f.do("POST", "/api/messages", bad, nil, true); code != 400 {
+		t.Errorf("bad address: %d", code)
+	}
+	bad = req
+	bad.FromAddr = "1:1/1"
+	if code := f.do("POST", "/api/messages", bad, nil, true); code != 400 {
+		t.Errorf("foreign from address: %d", code)
+	}
+	var areas []areaJSON
+	f.do("GET", "/api/areas", nil, &areas, false)
+	for _, a := range areas {
+		if a.Kind == "bad" {
+			bad = req
+			bad.AreaID = a.ID
+			if code := f.do("POST", "/api/messages", bad, nil, true); code != 400 {
+				t.Errorf("writing in BAD: %d", code)
+			}
+		}
+	}
+}
+
+func itoa(n int64) string {
+	b, _ := json.Marshal(n)
+	return string(b)
+}

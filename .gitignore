@@ -1,0 +1,6 @@
+# Local configuration: holds the password hash and session secret.
+moread.yaml
+# Built binary
+/moread
+*.sqlite
+*.sqlite-*

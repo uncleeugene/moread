@@ -1,0 +1,21 @@
+# moread next to the node: it shares the message base with motoss.
+#
+# The message base must be on a local volume (not a network share): SQLite
+# in WAL mode needs shared memory between the tosser and moread. Run both
+# with the same user id, so that both can write the base.
+services:
+  moread:
+    build: .
+    image: moread:latest
+    container_name: moread
+    restart: unless-stopped
+    user: "1000:1000"
+    ports:
+      # This machine only. Put a reverse proxy with HTTPS in front to open it
+      # to the network (and set secure_cookie: true).
+      - "127.0.0.1:8090:8090"
+    volumes:
+      - ./config:/config:ro              # moread.yaml (listen: 0.0.0.0:8090)
+      - /path/to/node/data:/home/ftn/.data  # the same volume motoss uses
+    environment:
+      - TZ=Asia/Almaty

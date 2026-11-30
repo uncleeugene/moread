@@ -1,0 +1,133 @@
+// Package config reads moread.yaml.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+
+	"gopkg.in/yaml.v3"
+
+	"github.com/uncleeugene/moread/charset"
+	"github.com/uncleeugene/motoss/ftn"
+)
+
+// Config is the configuration of moread.
+type Config struct {
+	// Listen is the address of the web server (default 127.0.0.1:8090).
+	Listen string `yaml:"listen"`
+
+	// MessageBase is the motoss message base (msgbase.sqlite).
+	MessageBase string `yaml:"message_base"`
+	// NodelistIndex is motoss's nodelist index (nodelist.sqlite), used to
+	// look up addresses and sysops. Optional.
+	NodelistIndex string `yaml:"nodelist_index"`
+
+	// Name is who you are: the From of your messages.
+	Name string `yaml:"name"`
+	// Reader is whose read marks and last-read positions are kept
+	// (default: Name; gossiped uses its username, so the same name shares
+	// the positions with it).
+	Reader string `yaml:"reader"`
+	// Address is your main address. Default: the system address recorded
+	// in the message base. Areas with an AKA use theirs.
+	Address string `yaml:"address"`
+
+	// Origin is the text of the origin line of echomail.
+	Origin string `yaml:"origin"`
+	// Tearline is the text after "--- " (default: "moread <version>").
+	Tearline string `yaml:"tearline"`
+	// Charset is used for reading messages that do not say theirs and are
+	// in areas without a default, and for writing in such areas
+	// (default CP866).
+	Charset string `yaml:"charset"`
+	// Template is a GoldED/gossiped-style template file. Optional.
+	Template string `yaml:"template"`
+	// QuoteMargin wraps quoted lines to this width; 0 disables (default 72).
+	QuoteMargin *int `yaml:"quote_margin"`
+
+	// PasswordHash is the bcrypt hash of the login password
+	// (make one with: moread passwd).
+	PasswordHash string `yaml:"password_hash"`
+	// SessionSecret signs login cookies, so that logins survive a restart.
+	// Optional: without it, a random one is made at start-up.
+	SessionSecret string `yaml:"session_secret"`
+	// SessionDays is how long a login lasts (default 30).
+	SessionDays int `yaml:"session_days"`
+	// SecureCookie marks the cookie Secure: set it when moread is served
+	// over HTTPS (behind a reverse proxy).
+	SecureCookie bool `yaml:"secure_cookie"`
+
+	// ScanCommand is run after a message is saved, for instance
+	// ["motoss", "-c", "/etc/ftn/motoss.yaml", "scan"], so that it goes out
+	// at once. Optional.
+	ScanCommand []string `yaml:"scan_command"`
+
+	// MainAddr is Address parsed (or the base's system address).
+	MainAddr ftn.Addr `yaml:"-"`
+	Path     string   `yaml:"-"`
+}
+
+// Load reads and checks the configuration file.
+func Load(path string) (*Config, error) {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	c := &Config{}
+	if err := yaml.Unmarshal(data, c); err != nil {
+		return nil, fmt.Errorf("%s: %w", path, err)
+	}
+	c.Path = path
+	dir := filepath.Dir(path)
+	abs := func(p string) string {
+		if p == "" || filepath.IsAbs(p) {
+			return p
+		}
+		return filepath.Join(dir, p)
+	}
+	c.MessageBase = abs(c.MessageBase)
+	c.NodelistIndex = abs(c.NodelistIndex)
+	c.Template = abs(c.Template)
+
+	if c.Listen == "" {
+		c.Listen = "127.0.0.1:8090"
+	}
+	if c.Reader == "" {
+		c.Reader = c.Name
+	}
+	if c.Charset == "" {
+		c.Charset = "CP866"
+	}
+	if c.QuoteMargin == nil {
+		m := 72
+		c.QuoteMargin = &m
+	}
+	if c.SessionDays <= 0 {
+		c.SessionDays = 30
+	}
+
+	var errs []error
+	if c.MessageBase == "" {
+		errs = append(errs, errors.New("message_base is required"))
+	}
+	if c.Name == "" {
+		errs = append(errs, errors.New("name is required"))
+	}
+	if c.PasswordHash == "" {
+		errs = append(errs, errors.New("password_hash is required (make one with: moread passwd)"))
+	}
+	if !charset.Known(c.Charset) {
+		errs = append(errs, fmt.Errorf("charset %q is not known", c.Charset))
+	}
+	if c.Address != "" {
+		if c.MainAddr, err = ftn.ParseAddr(c.Address); err != nil {
+			errs = append(errs, err)
+		}
+	}
+	if len(errs) > 0 {
+		return nil, fmt.Errorf("%s: %w", path, errors.Join(errs...))
+	}
+	return c, nil
+}

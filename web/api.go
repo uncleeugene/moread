@@ -1,0 +1,685 @@
+package web
+
+import (
+	"encoding/json"
+	"errors"
+	"log"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/uncleeugene/moread/charset"
+	"github.com/uncleeugene/moread/compose"
+	"github.com/uncleeugene/moread/store"
+	"github.com/uncleeugene/motoss/ftn"
+	"github.com/uncleeugene/motoss/msgbase"
+	"github.com/uncleeugene/motoss/msgtext"
+)
+
+// ---- helpers --------------------------------------------------------------
+
+func pathID(r *http.Request) (int64, bool) {
+	id, err := strconv.ParseInt(r.PathValue("id"), 10, 64)
+	return id, err == nil && id > 0
+}
+
+func (s *Server) fail(w http.ResponseWriter, err error) {
+	if errors.Is(err, msgbase.ErrNotFound) {
+		httpError(w, http.StatusNotFound, "not found")
+		return
+	}
+	if errors.Is(err, msgbase.ErrNotLocal) {
+		httpError(w, http.StatusConflict, "the message has been sent already")
+		return
+	}
+	log.Printf("error: %v", err)
+	httpError(w, http.StatusInternalServerError, err.Error())
+}
+
+// mainAddr is your main address: the configured one, or the base's.
+func (s *Server) mainAddr() ftn.Addr {
+	if s.cfg.MainAddr.Zone != 0 {
+		return s.cfg.MainAddr
+	}
+	a, _ := ftn.ParseAddr(s.st.SystemAddress())
+	return a
+}
+
+// addresses are your main address and the AKAs of the areas, main first.
+func (s *Server) addresses(areas []store.AreaInfo) []string {
+	out := []string{}
+	seen := map[string]bool{}
+	add := func(a string) {
+		if a != "" && !seen[a] {
+			seen[a] = true
+			out = append(out, a)
+		}
+	}
+	if m := s.mainAddr(); m.Zone != 0 {
+		add(m.String())
+	}
+	for _, a := range areas {
+		add(a.AKA)
+	}
+	return out
+}
+
+func (s *Server) areaAddr(a *store.AreaInfo) ftn.Addr {
+	if a.AKA != "" {
+		if addr, err := ftn.ParseAddr(a.AKA); err == nil {
+			return addr
+		}
+	}
+	return s.mainAddr()
+}
+
+// decoder returns the function that decodes a message's bytes: its own
+// charset, else the area's, else the configured one.
+func (s *Server) decoder(msgCharset string, area *store.AreaInfo) func([]byte) string {
+	name := msgCharset
+	if name == "" && area != nil {
+		name = area.DefaultCharset
+	}
+	return func(b []byte) string { return charset.Decode(b, name, s.cfg.Charset) }
+}
+
+func unix(t time.Time) int64 {
+	if t.IsZero() {
+		return 0
+	}
+	return t.Unix()
+}
+
+// ---- who am I ---------------------------------------------------------------
+
+func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
+	areas, err := s.st.Areas()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{
+		"name":      s.cfg.Name,
+		"reader":    s.cfg.Reader,
+		"addresses": s.addresses(areas),
+		"origin":    s.cfg.Origin,
+		"version":   s.version,
+		"nodelist":  s.st.HasNodelist(),
+		"scan":      len(s.cfg.ScanCommand) > 0,
+	})
+}
+
+// ---- areas ------------------------------------------------------------------
+
+type areaJSON struct {
+	ID          int64  `json:"id"`
+	Tag         string `json:"tag"`
+	Kind        string `json:"kind"`
+	Description string `json:"description"`
+	Group       string `json:"group"`
+	AKA         string `json:"aka"`
+	Charset     string `json:"charset"`
+	ReadOnly    bool   `json:"read_only"`
+	Count       int    `json:"count"`
+	Unread      int    `json:"unread"`
+	LastID      int64  `json:"last_id"`
+}
+
+func toAreaJSON(a store.AreaInfo) areaJSON {
+	return areaJSON{ID: a.ID, Tag: a.Tag, Kind: string(a.Kind), Description: a.Description, Group: a.Group,
+		AKA: a.AKA, Charset: a.DefaultCharset, ReadOnly: a.ReadOnly, Count: a.Count, Unread: a.Unread, LastID: a.LastID}
+}
+
+func (s *Server) handleAreas(w http.ResponseWriter, r *http.Request) {
+	areas, err := s.st.Areas()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	out := make([]areaJSON, 0, len(areas))
+	for _, a := range areas {
+		out = append(out, toAreaJSON(a))
+	}
+	writeJSON(w, out)
+}
+
+type rowJSON struct {
+	ID      int64  `json:"id"`
+	From    string `json:"from"`
+	To      string `json:"to"`
+	Subject string `json:"subject"`
+	Date    int64  `json:"date"`
+	Read    bool   `json:"read"`
+	Marked  bool   `json:"marked"`
+	ReplyTo int64  `json:"reply_to,omitempty"`
+	Unsent  bool   `json:"unsent,omitempty"`
+	Attr    uint16 `json:"attr"`
+}
+
+func (s *Server) handleAreaMessages(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		httpError(w, http.StatusBadRequest, "bad area id")
+		return
+	}
+	area, err := s.st.Area(id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	rows, err := s.st.List(id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	out := make([]rowJSON, 0, len(rows))
+	for _, m := range rows {
+		dec := s.decoder(m.Charset, area)
+		out = append(out, rowJSON{
+			ID: m.ID, From: dec(m.From), To: dec(m.To), Subject: dec(m.Subject),
+			Date: unix(m.WrittenAt), Read: m.Flags&msgbase.FlagRead != 0, Marked: m.Flags&msgbase.FlagMarked != 0,
+			ReplyTo: m.ReplyToID, Unsent: m.State == msgbase.LocalNew, Attr: m.Attr,
+		})
+	}
+	writeJSON(w, map[string]any{"area": toAreaJSON(*area), "messages": out})
+}
+
+func (s *Server) handleAreaRead(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		httpError(w, http.StatusBadRequest, "bad area id")
+		return
+	}
+	if err := s.st.MarkAreaRead(id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- one message --------------------------------------------------------------
+
+type lineJSON struct {
+	Kind  string `json:"k"`
+	Text  string `json:"t"`
+	Level int    `json:"q,omitempty"`
+}
+
+type messageJSON struct {
+	ID       int64      `json:"id"`
+	AreaID   int64      `json:"area_id"`
+	AreaTag  string     `json:"area_tag"`
+	AreaKind string     `json:"area_kind"`
+	From     string     `json:"from"`
+	To       string     `json:"to"`
+	Subject  string     `json:"subject"`
+	OrigAddr string     `json:"orig_addr"`
+	DestAddr string     `json:"dest_addr"`
+	Date     int64      `json:"date"`
+	TZ       *int       `json:"tz"`
+	Arrived  int64      `json:"arrived"`
+	Attr     uint16     `json:"attr"`
+	State    string     `json:"state"`
+	Exported int64      `json:"exported,omitempty"`
+	MsgID    string     `json:"msgid"`
+	Reply    string     `json:"reply"`
+	ReplyTo  int64      `json:"reply_to"`
+	Replies  []int64    `json:"replies"`
+	Charset  string     `json:"charset"`
+	FromLink string     `json:"from_link,omitempty"`
+	OrigArea string     `json:"orig_area,omitempty"`
+	Reason   string     `json:"reason,omitempty"`
+	Read     bool       `json:"read"`
+	Marked   bool       `json:"marked"`
+	Lines    []lineJSON `json:"lines"`
+}
+
+func kindName(k msgtext.Kind) string {
+	switch k {
+	case msgtext.Kludge:
+		return "kludge"
+	case msgtext.Tearline:
+		return "tearline"
+	case msgtext.Origin:
+		return "origin"
+	case msgtext.SeenBy:
+		return "seenby"
+	}
+	return "body"
+}
+
+// lineText is a line's bytes without the LF of a CR LF and without the
+// ^A of a kludge.
+func lineText(l msgtext.Line) []byte {
+	b := l.Raw
+	if len(b) > 0 && b[0] == '\n' {
+		b = b[1:]
+	}
+	if l.Kind == msgtext.Kludge && len(b) > 0 && b[0] == 1 {
+		b = b[1:]
+	}
+	return b
+}
+
+func (s *Server) loadMessage(id int64) (*msgbase.Message, *store.AreaInfo, error) {
+	m, err := s.st.Get(id)
+	if err != nil {
+		return nil, nil, err
+	}
+	area, err := s.st.Area(m.AreaID)
+	if err != nil {
+		return nil, nil, err
+	}
+	return m, area, nil
+}
+
+func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		httpError(w, http.StatusBadRequest, "bad message id")
+		return
+	}
+	m, area, err := s.loadMessage(id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	flags, err := s.st.Flags(id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	replies, err := s.st.Replies(id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	dec := s.decoder(m.Charset, area)
+	out := messageJSON{
+		ID: m.ID, AreaID: m.AreaID, AreaTag: area.Tag, AreaKind: string(area.Kind),
+		From: dec(m.From), To: dec(m.To), Subject: dec(m.Subject),
+		OrigAddr: m.OrigAddr, DestAddr: m.DestAddr,
+		Date: unix(m.WrittenAt), TZ: m.TZOffset, Arrived: unix(m.ArrivedAt),
+		Attr: m.Attr, State: string(m.State), Exported: unix(m.ExportedAt),
+		MsgID: m.MsgID, Reply: m.Reply, ReplyTo: m.ReplyToID, Replies: replies,
+		Charset: m.Charset, FromLink: m.FromLink, OrigArea: m.OrigArea, Reason: m.Reason,
+		Read: flags&msgbase.FlagRead != 0, Marked: flags&msgbase.FlagMarked != 0,
+	}
+	if out.Replies == nil {
+		out.Replies = []int64{}
+	}
+	for _, l := range msgtext.Parse(m.Text).Lines {
+		lj := lineJSON{Kind: kindName(l.Kind), Text: dec(lineText(l))}
+		if l.Kind == msgtext.Body {
+			if q := compose.QuoteLevel(lj.Text); q > 0 {
+				lj.Kind, lj.Level = "quote", q
+			}
+		}
+		out.Lines = append(out.Lines, lj)
+	}
+	writeJSON(w, out)
+}
+
+// isOurs reports whether a netmail message is addressed to you.
+func (s *Server) isOurs(m *msgbase.Message, to string, areas []store.AreaInfo) bool {
+	if !strings.EqualFold(strings.TrimSpace(to), strings.TrimSpace(s.cfg.Name)) {
+		return false
+	}
+	for _, a := range s.addresses(areas) {
+		if a == m.DestAddr {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) handleMessageRead(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		httpError(w, http.StatusBadRequest, "bad message id")
+		return
+	}
+	m, area, err := s.loadMessage(id)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if err := s.st.MarkRead(m); err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Netmail to you: tell the world the addressee has read it.
+	if area.Kind == msgbase.Netmail && m.State == msgbase.Received && m.Attr&compose.AttrReceived == 0 {
+		areas, err := s.st.Areas()
+		if err == nil && s.isOurs(m, s.decoder(m.Charset, area)(m.To), areas) {
+			if err := s.st.SetAttr(id, m.Attr|compose.AttrReceived); err != nil {
+				log.Printf("set received bit of %d: %v", id, err)
+			}
+		}
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleMessageFlags(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		httpError(w, http.StatusBadRequest, "bad message id")
+		return
+	}
+	var req struct {
+		Read   *bool `json:"read"`
+		Marked *bool `json:"marked"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	var set, clear uint32
+	apply := func(p *bool, bit uint32) {
+		if p == nil {
+			return
+		}
+		if *p {
+			set |= bit
+		} else {
+			clear |= bit
+		}
+	}
+	apply(req.Read, msgbase.FlagRead)
+	apply(req.Marked, msgbase.FlagMarked)
+	if err := s.st.SetFlags(id, set, clear); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (s *Server) handleMessageDelete(w http.ResponseWriter, r *http.Request) {
+	id, ok := pathID(r)
+	if !ok {
+		httpError(w, http.StatusBadRequest, "bad message id")
+		return
+	}
+	if err := s.st.DeleteLocal(id); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---- writing ------------------------------------------------------------------
+
+type draftJSON struct {
+	AreaID    int64    `json:"area_id"`
+	AreaTag   string   `json:"area_tag"`
+	Netmail   bool     `json:"netmail"`
+	From      string   `json:"from"`
+	FromAddr  string   `json:"from_addr"`
+	Addresses []string `json:"addresses"`
+	To        string   `json:"to"`
+	ToAddr    string   `json:"to_addr"`
+	Subject   string   `json:"subject"`
+	Body      string   `json:"body"`
+	Cursor    int      `json:"cursor"`
+	Origin    string   `json:"origin"`
+	OrigID    int64    `json:"orig_id,omitempty"`
+	Mode      string   `json:"mode"`
+}
+
+// originalBody is the text of a message for quoting or forwarding: body
+// lines only, or for forwarding also the tearline and origin, defused as
+// GoldED does so that tossers do not take them for the new message's own.
+func originalBody(m *msgbase.Message, dec func([]byte) string, forward bool) []string {
+	var out []string
+	for _, l := range msgtext.Parse(m.Text).Lines {
+		t := dec(lineText(l))
+		switch l.Kind {
+		case msgtext.Body:
+			out = append(out, t)
+		case msgtext.Tearline:
+			if forward {
+				out = append(out, "-+-"+strings.TrimPrefix(t, "---"))
+			}
+		case msgtext.Origin:
+			if forward {
+				out = append(out, " + Origin:"+strings.TrimPrefix(t, " * Origin:"))
+			}
+		}
+	}
+	return out
+}
+
+func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	mode := q.Get("mode")
+	areas, err := s.st.Areas()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var orig *msgbase.Message
+	var origArea *store.AreaInfo
+	if v := q.Get("orig"); v != "" {
+		id, _ := strconv.ParseInt(v, 10, 64)
+		if orig, origArea, err = s.loadMessage(id); err != nil {
+			s.fail(w, err)
+			return
+		}
+	}
+	if (mode == "reply" || mode == "forward") && orig == nil {
+		httpError(w, http.StatusBadRequest, "reply and forward need the original message")
+		return
+	}
+
+	// The area the new message goes to.
+	var target *store.AreaInfo
+	if q.Get("netmail") == "1" {
+		for i := range areas {
+			if areas[i].Kind == msgbase.Netmail {
+				target = &areas[i]
+				break
+			}
+		}
+		if target == nil {
+			httpError(w, http.StatusNotFound, "there is no netmail area")
+			return
+		}
+	} else if v := q.Get("area"); v != "" {
+		id, _ := strconv.ParseInt(v, 10, 64)
+		for i := range areas {
+			if areas[i].ID == id {
+				target = &areas[i]
+			}
+		}
+	} else if origArea != nil {
+		target = origArea
+	}
+	if target == nil {
+		httpError(w, http.StatusNotFound, "no such area")
+		return
+	}
+	netmail := target.Kind == msgbase.Netmail
+	from := s.areaAddr(target)
+
+	d := draftJSON{
+		AreaID: target.ID, AreaTag: target.Tag, Netmail: netmail,
+		From: s.cfg.Name, FromAddr: from.String(), Addresses: s.addresses(areas),
+		Origin: s.cfg.Origin, Mode: mode,
+	}
+	if !netmail {
+		d.To = "All"
+	}
+	vars := compose.Vars{CName: s.cfg.Name, CAddr: from.String(), Pseudo: d.To, DName: d.To, Now: time.Now(), OEcho: target.Tag}
+	tmode := compose.New
+	if orig != nil {
+		dec := s.decoder(orig.Charset, origArea)
+		vars.OName, vars.OAddr, vars.ODate = dec(orig.From), orig.OrigAddr, orig.WrittenAt
+		if orig.TZOffset != nil {
+			vars.ODate = orig.WrittenAt.In(time.FixedZone("", *orig.TZOffset*60))
+		}
+		vars.OEcho, vars.Subject, vars.DName = origArea.Tag, dec(orig.Subject), dec(orig.To)
+		d.OrigID = orig.ID
+		switch mode {
+		case "reply":
+			tmode = compose.Reply
+			d.To, d.Subject = vars.OName, compose.ReSubject(vars.Subject)
+			if netmail {
+				d.ToAddr = orig.OrigAddr
+			}
+			vars.Pseudo = d.To
+			vars.Quote = compose.Quote(originalBody(orig, dec, false), vars.OName, *s.cfg.QuoteMargin)
+		case "forward":
+			tmode = compose.Forward
+			d.Subject = vars.Subject
+			vars.Message = originalBody(orig, dec, true)
+		}
+	}
+	lines, cursor := s.tpl.Render(tmode, vars)
+	d.Body, d.Cursor = strings.Join(lines, "\n"), cursor
+	writeJSON(w, d)
+}
+
+type saveRequest struct {
+	AreaID   int64  `json:"area_id"`
+	From     string `json:"from"`
+	FromAddr string `json:"from_addr"`
+	To       string `json:"to"`
+	ToAddr   string `json:"to_addr"`
+	Subject  string `json:"subject"`
+	Body     string `json:"body"`
+	Origin   string `json:"origin"`
+	OrigID   int64  `json:"orig_id"`
+	Private  bool   `json:"private"`
+	Crash    bool   `json:"crash"`
+	Hold     bool   `json:"hold"`
+	KillSent bool   `json:"kill_sent"`
+}
+
+func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
+	var req saveRequest
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20)).Decode(&req); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return
+	}
+	areas, err := s.st.Areas()
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	var area *store.AreaInfo
+	for i := range areas {
+		if areas[i].ID == req.AreaID {
+			area = &areas[i]
+		}
+	}
+	if area == nil {
+		httpError(w, http.StatusNotFound, "no such area")
+		return
+	}
+	switch {
+	case area.ReadOnly:
+		httpError(w, http.StatusBadRequest, area.Tag+" is read-only")
+		return
+	case area.Kind == msgbase.Bad || area.Kind == msgbase.Dupe:
+		httpError(w, http.StatusBadRequest, "you cannot write in "+area.Tag)
+		return
+	}
+	netmail := area.Kind == msgbase.Netmail
+
+	from := s.areaAddr(area)
+	if req.FromAddr != "" {
+		known := false
+		for _, a := range s.addresses(areas) {
+			known = known || a == req.FromAddr
+		}
+		if !known {
+			httpError(w, http.StatusBadRequest, req.FromAddr+" is not one of your addresses")
+			return
+		}
+		from, _ = ftn.ParseAddr(req.FromAddr)
+	}
+	var to ftn.Addr
+	if netmail {
+		if to, err = ftn.ParseAddr(strings.TrimSpace(req.ToAddr)); err != nil {
+			httpError(w, http.StatusBadRequest, "addressee's address: "+err.Error())
+			return
+		}
+	}
+	reply := ""
+	if req.OrigID != 0 {
+		if orig, err := s.st.Get(req.OrigID); err == nil {
+			reply = orig.MsgID
+		}
+	}
+	msgid, err := s.st.NewMsgID(from.String())
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	cs := area.DefaultCharset
+	if cs == "" {
+		cs = s.cfg.Charset
+	}
+	fromName := strings.TrimSpace(req.From)
+	if fromName == "" {
+		fromName = s.cfg.Name
+	}
+	origin := strings.TrimSpace(req.Origin)
+	if origin == "" {
+		origin = s.cfg.Origin
+	}
+	tear := s.cfg.Tearline
+	if tear == "" {
+		tear = "moread " + s.version
+	}
+	o := compose.Outgoing{
+		AreaID: area.ID, Netmail: netmail,
+		From: fromName, To: strings.TrimSpace(req.To), Subject: strings.TrimSpace(req.Subject),
+		FromAddr: from, ToAddr: to, Body: req.Body, Origin: origin, Charset: cs,
+		MsgID: msgid, Reply: reply,
+		PID: "moread " + s.version, Tearline: tear,
+	}
+	if req.Private {
+		o.Attr |= compose.AttrPrivate
+	}
+	if req.Crash {
+		o.Attr |= compose.AttrCrash
+	}
+	if req.Hold {
+		o.Attr |= compose.AttrHold
+	}
+	if req.KillSent {
+		o.Attr |= compose.AttrKillSent
+	}
+	m, err := compose.Build(o)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
+	if err := s.st.Add(m); err != nil {
+		s.fail(w, err)
+		return
+	}
+	// Your own message counts as read.
+	if err := s.st.MarkRead(m); err != nil {
+		log.Printf("mark own message %d read: %v", m.ID, err)
+	}
+	log.Printf("saved message %d in %s to %s", m.ID, area.Tag, o.To)
+	s.requestScan()
+	writeJSON(w, map[string]any{"id": m.ID, "area_id": area.ID})
+}
+
+// ---- nodelist -------------------------------------------------------------------
+
+func (s *Server) handleNodes(w http.ResponseWriter, r *http.Request) {
+	nodes, err := s.st.FindNodes(r.URL.Query().Get("q"), 20)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	if nodes == nil {
+		nodes = []store.Node{}
+	}
+	writeJSON(w, nodes)
+}
