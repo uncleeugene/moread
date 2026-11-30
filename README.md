@@ -58,7 +58,14 @@ and says how many messages came.
 Whatever runs motoss removes it and runs `motoss scan`:
 
 - momail can watch it itself, with a `semaphores` entry in its
-  configuration (momail newer than 0.3.0-alpha);
+  configuration (momail newer than 0.3.0-alpha), and runs motoss at once:
+
+  ```yaml
+  semaphores:
+    - path: "/home/ftn/.run/flags/moread.poke"
+      command: "motoss -c /home/ftn/motoss.yaml toss scan"
+  ```
+
 - or run `contrib/toss-on-poke.sh` every minute from any scheduler.
 
 A **new-mail flag** (`flags.new_mail`) is still watched if you set one, for

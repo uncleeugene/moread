@@ -1,11 +1,17 @@
 #!/bin/sh
 # Runs motoss when moread asks for it, for schedulers that cannot watch a
-# file themselves. (momail can: give it a semaphores entry instead.)
+# file themselves. momail can: give it a semaphores entry instead, which
+# runs motoss at once rather than within a minute:
+#
+#   semaphores:
+#     - path: "/home/ftn/.run/flags/moread.poke"
+#       command: "motoss -c /home/ftn/motoss.yaml toss scan"
 #
 # moread creates the poke flag when you log out, press Toss, or (with
 # flags.poke_on_save) save a message. Run this script every minute, e.g.
+# from an older momail's tasks:
 #
-#   cron:
+#   tasks:
 #     - cron_spec: "@every 1m"
 #       command: "/home/ftn/bin/toss-on-poke.sh"
 #
