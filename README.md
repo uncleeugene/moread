@@ -58,7 +58,7 @@ and says how many messages came.
 Whatever runs motoss removes it and runs `motoss scan`:
 
 - momail can watch it itself, with a `semaphores` entry in its
-  configuration (momail newer than 0.3.0-alpha), and runs motoss at once:
+  configuration (momail 0.4.0-alpha or newer), and runs motoss at once:
 
   ```yaml
   semaphores:
