@@ -58,6 +58,9 @@ Each step is useful on its own, in the order 1 → 2 → 3.
 
 ### One configuration file, found without `-c`
 
+Done: motoss `docs/node-config-spec.md` and `motoss node-config`; momail and
+moread read it. What follows is the plan as it was made.
+
 Today each program has its own file, found only by `-c` or in the current
 directory (momail `config.yaml`, motoss `motoss.yaml`, moread
 `moread.yaml` or `MOREAD_CONFIG`). The files repeat each other: addresses,

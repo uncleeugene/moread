@@ -90,6 +90,21 @@ Without flags, schedule `motoss toss scan` yourself; or, when motoss runs
 in the same container as moread, set `scan_command` and moread starts it
 after each message.
 
+## One configuration for the node
+
+A node that runs moread with momail and motoss can keep one file for all
+three, `node.yaml` ([the spec](https://github.com/uncleeugene/motoss/blob/main/docs/node-config-spec.md);
+`motoss node-config` writes it from the files you have). moread then needs
+almost nothing of its own: it takes the message base, the nodelist index,
+your name, the main address and the poke flag from the shared sections,
+and momail's API address and token from the mailer section. Its own
+settings go in the `reader` section; there `mailer.url` alone (in Docker,
+the mailer's service name) overrides the address and keeps the token.
+
+Without `-c`, moread looks for `$MOREAD_CONFIG`, `$FTN_CONFIG`,
+`./moread.yaml`, `~/.config/ftn/node.yaml` and `/etc/ftn/node.yaml`, in that
+order, and logs which it uses.
+
 ## Running it
 
 ```sh

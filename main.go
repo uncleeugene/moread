@@ -58,18 +58,18 @@ func main() {
 	}
 	fs := flag.NewFlagSet("moread", flag.ExitOnError)
 	fs.Usage = usage
-	cfgPath := fs.String("c", envOr("MOREAD_CONFIG", "moread.yaml"), "configuration file")
+	cfgPath := fs.String("c", "", "configuration file (default: $MOREAD_CONFIG, $FTN_CONFIG, ./moread.yaml, ~/.config/ftn/node.yaml, /etc/ftn/node.yaml)")
 	fs.Parse(os.Args[1:])
+	if *cfgPath == "" {
+		p, err := config.Find()
+		if err != nil {
+			log.Fatalf("moread: %v", err)
+		}
+		*cfgPath = p
+	}
 	if err := serve(*cfgPath); err != nil {
 		log.Fatalf("moread: %v", err)
 	}
-}
-
-func envOr(k, def string) string {
-	if v := os.Getenv(k); v != "" {
-		return v
-	}
-	return def
 }
 
 func serve(cfgPath string) error {
@@ -129,6 +129,7 @@ func serve(cfgPath string) error {
 		srv.Shutdown(sctx)
 	}()
 	log.Printf("moread %s: %s for %s, listening on http://%s", Version, cfg.MessageBase, cfg.Name, cfg.Listen)
+	log.Printf("configuration: %s", cfgPath)
 	if code := app.SetupCode(); code != "" {
 		host := cfg.Listen
 		if strings.HasPrefix(host, "0.0.0.0:") || strings.HasPrefix(host, ":") {
