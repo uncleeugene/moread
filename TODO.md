@@ -1,117 +1,7 @@
 # TODO
 
-Planned work that is not started. Newest decisions first in each section.
-
-## Node suite: momail + motoss + moread
-
-When a node runs all three, they should work as one suite. Semaphores stay
-for people who use only the mailer or only the reader. This spans all
-three repositories; the plan lives here.
-
-### Talking to each other
-
-What passes between them, and where it stands:
-
-| From → to | What | Today |
-|---|---|---|
-| motoss → moread | new mail | Solved: moread watches the shared SQLite base. |
-| motoss → momail | new packets to send | Solved: momail watches the outbound. |
-| momail → motoss | packets arrived, toss now | Done: momail's tosser job, after sessions that brought files. |
-| moread → motoss | scan what I wrote | Done: moread asks momail's API (semaphore without it). |
-| all → you | what happened, did it work | Done: momail's /api/stream; moread's status bar and Mailer dialog. |
-
-Steps 1–3 below are done (motoss `--json`, momail PR #9, moread `mailer`).
-
-The gap is feedback and control, not speed. momail is the hub: the one
-daemon that always runs, with a token-protected HTTP API, a live status
-stream (WebSocket) and actions (`call_now`, `queue_poll`, `run_task`).
-
-1. **motoss: a machine-readable run report** (`--json`): what each step
-   did, per area and per link, and errors. The statistics file already
-   writes one JSON line per step; reuse that format.
-2. **momail: running the tosser as a first-class job** (still a separate program).
-   - A `tosser` section with the motoss command.
-   - One queue for every reason to run it: after a session, a semaphore,
-     cron, an API call. Requests during a run fold into one more run.
-   - API action `toss`.
-   - Events on the existing stream: session started/ended, files
-     received, toss started/finished (with the report), call
-     started/finished.
-3. **moread: optional `mailer: {url, token}`.**
-   - Toss goes through momail's API, with live progress in the status
-     bar: "Tossing… 12 messages in 3 areas → Calling 2:5083/444… → Sent".
-   - A Poll uplink button; a mailer status line (last session, files
-     waiting); errors shown on the page.
-   - Without it, flags as now.
-
-Decided: motoss stays a separate program, not part of momail. It works
-just as well on its own, and stays usable with other mailers. momail
-runs it and reads its report (steps 1 and 2).
-
-Not used: message brokers (NATS, MQTT, Redis: one more service to run on
-a hobby node), gRPC (heavy, not for browsers), Unix sockets (awkward
-across containers), requests through the SQLite base (momail would depend
-on the base format). HTTP with a token on the containers' internal network
-covers it.
-
-Each step is useful on its own, in the order 1 → 2 → 3.
-
-### One configuration file, found without `-c`
-
-Done: motoss `docs/node-config-spec.md` and `motoss node-config`; momail and
-moread read it. What follows is the plan as it was made.
-
-Today each program has its own file, found only by `-c` or in the current
-directory (momail `config.yaml`, motoss `motoss.yaml`, moread
-`moread.yaml` or `MOREAD_CONFIG`). The files repeat each other: addresses,
-sysop, inbound and outbound paths, nodelist folder, links and passwords.
-
-**Lookup**, the same in all three, first found wins:
-
-1. `-c FILE`;
-2. the program's variable (`MOMAIL_CONFIG`, `MOTOSS_CONFIG`,
-   `MOREAD_CONFIG`), then `FTN_CONFIG` for the common file;
-3. the program's own file in the current directory (as today);
-4. the common file in `$XDG_CONFIG_HOME/ftn/` (`~/.config/ftn/`), then
-   `/etc/ftn/`; on Windows `%APPDATA%\ftn\`.
-
-A program's own file keeps working; the common file is for nodes that run
-the suite.
-
-**A common file** (`node.yaml`, say) with shared sections and one per
-program:
-
-```yaml
-node:            # everyone: name, sysop, location, addresses
-paths:           # everyone: inbound, insecure_inbound, temp_inbound,
-                 #   outbound, message_base, nodelist_dir, flags, logs
-links:           # address, name, password; per-program extras nested
-  - address: 2:5083/444
-    password: ...
-    mailer: { ... }
-    tosser: { areafix_password: ..., groups: [...] }
-mailer: { ... }  # momail only
-tosser: { ... }  # motoss only: areas, routes, areafix...
-reader: { ... }  # moread only
-```
-
-Each program reads the shared sections and its own, and ignores the
-others. momail refuses unknown keys today, so it must check only its own
-sections strictly.
-
-**Integration for free:** with the mailer's API in the same file, moread
-finds momail's address and token itself, so step 3 above needs no setting.
-
-**Things to get right:**
-- motoss rewrites its configuration (areafix subscriptions, areas created
-  from incoming mail), keeping comments. In a shared file it must edit only
-  `tosser` and the per-link `tosser` parts.
-- momail reloads when its config file changes (`-w`). A motoss rewrite
-  must not restart the mailer: reload only when momail's own parts change.
-- One file holds every password: keep it `chmod 600`. In Docker, motoss
-  needs it writable; momail and moread can mount it read-only.
-- Converting: a command that merges the three existing files into one
-  (motoss already converts hpt configs, so it is the natural owner).
+Planned work that is not started, then smaller open ends, then what is
+done (kept for its decisions).
 
 ## MSG and Squish message bases (for hpt nodes)
 
@@ -166,3 +56,74 @@ Squish area, as with any Squish editor), slower on very large areas.
 - **Nodelist lookup on real data.** Address suggestions while writing
   netmail are built but only tested with made-up entries: no nodelist was
   indexed on the test node.
+- **Not yet tried against real links:** momail's toss after a real BinkP
+  session (`after_session`), and the Call buttons in moread's Mailer
+  dialog. Both are covered by tests with stand-ins only.
+- **Live transfer progress.** momail's `/api/stream` sends session start
+  and end only; moread's Mailer dialog polls `/api/mailer` every 2 seconds
+  for the file being moved. A progress event from momail would replace the
+  polling.
+- **Test `node.example.yaml` in momail and moread too.** Only motoss's tests
+  load it. moread could load it from the motoss module it depends on, once
+  it depends on a motoss release that has the file (it still requires
+  motoss v0.3.1); momail does not depend on motoss.
+- **momail: regenerate the OpenAPI client** (`openapi/`): `openapi.yaml`
+  has the `toss` action, `/api/stream` and the tosser's status, the
+  generated client does not.
+- **momail releases are built by hand** while GitHub Actions is locked by a
+  billing issue on the account; the release workflow fails on every tag
+  until it is sorted out in GitHub's settings.
+
+## On the test node
+
+- Switch `~/fido` to one `node.yaml`:
+  `motoss node-config --mailer ~/fido/momail/config.yaml --tosser
+  ~/fido/motoss/motoss.yaml -o ~/.config/ftn/node.yaml`, then add
+  `tosser: {after_session: true}` to the mailer section.
+- The station's name and location are spelled differently in momail
+  ("Momail test station", "Almaty, Kazakhstan") and motoss ("MoMail test
+  station", "Almaty,Kazakhstan"): align them.
+- momail and motoss both use `~/fido/inbound/temp` as `temp_inbound`, for
+  different things (files being received; bundles being unpacked): give
+  them separate folders.
+
+## Done
+
+### Node suite: momail + motoss + moread
+
+Released in motoss 0.4.0, momail 0.5.0-alpha and moread 0.4.0.
+
+- **Talking to each other.** motoss `--json` reports each run; momail runs
+  the tosser as one job (after sessions that brought files, semaphores,
+  tasks, the API action `toss`; requests during a run fold into one more)
+  and announces sessions and tosses on `GET /api/stream`; moread, with
+  `mailer: {url, token}`, asks momail to toss and shows what it does
+  (status bar, Mailer dialog). New mail needs nothing: moread watches the
+  shared SQLite base (`PRAGMA data_version`).
+- **One configuration, found without `-c`.** `node.yaml`
+  (motoss `docs/node-config-spec.md`, `node.example.yaml`): `node`,
+  `paths` and `links` shared, a section per program; looked up through
+  `$<PROGRAM>_CONFIG`, `$FTN_CONFIG`, the program's own file,
+  `~/.config/ftn/node.yaml`, `/etc/ftn/node.yaml`. `motoss node-config`
+  writes it from a node's files so that every program reads exactly what
+  it read before.
+
+Decisions:
+
+- motoss stays a separate program, not part of momail: it works just as
+  well on its own and stays usable with other mailers. momail runs it and
+  reads its report.
+- HTTP with a token between the programs. Not used: message brokers (one
+  more service on a hobby node), gRPC (heavy, not for browsers), Unix
+  sockets (awkward across containers), requests through the SQLite base
+  (momail would depend on the base format).
+- `paths.outbound` is the root (momail's meaning; motoss uses its
+  `outbound` folder). `temp_inbound` is never shared: the programs mean
+  different things by it. The link `password` is shared, with
+  `mailer.password` / `tosser.password` to set them apart.
+- Semaphores stay, for nodes that run only the mailer or only the reader.
+
+### Earlier
+
+- Reply in another area (Shift+R); search with motoss's index when the base
+  has one (moread 0.4.0).
