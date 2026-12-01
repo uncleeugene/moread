@@ -115,13 +115,16 @@ type QueueEntry struct {
 	IsSuspended  bool   `json:"is_suspended"`
 }
 
-// TossRun is one run of the tosser.
+// TossRun is one run of a job: the tosser's, or any other.
 type TossRun struct {
+	Job      string     `json:"job,omitempty"`
 	Reason   string     `json:"reason"`
 	Started  time.Time  `json:"started"`
 	Finished *time.Time `json:"finished,omitempty"`
 	OK       bool       `json:"ok"`
 	Error    string     `json:"error,omitempty"`
+	ExitCode int        `json:"exit_code"`
+	Output   string     `json:"output,omitempty"`
 	Summary  *struct {
 		Packets  int            `json:"packets"`
 		Stored   int            `json:"stored"`
@@ -141,6 +144,15 @@ type Tosser struct {
 	Last       *TossRun `json:"last,omitempty"`
 }
 
+// JobStatus is a job's state.
+type JobStatus struct {
+	Command      string   `json:"command"`
+	AfterSession bool     `json:"after_session"`
+	Running      *TossRun `json:"running,omitempty"`
+	Pending      bool     `json:"pending"`
+	Last         *TossRun `json:"last,omitempty"`
+}
+
 // Status is what moread shows of the mailer.
 type Status struct {
 	Address  string             `json:"address"`
@@ -149,6 +161,8 @@ type Status struct {
 	Sessions map[string]Session `json:"sessions"`
 	Queue    []QueueEntry       `json:"outbound_queue"`
 	Tosser   Tosser             `json:"tosser"`
+	// Jobs are the mailer's jobs by name; nil from a mailer without jobs.
+	Jobs map[string]JobStatus `json:"jobs"`
 }
 
 // Status asks for the mailer's state.
@@ -183,6 +197,11 @@ func (c *Client) Links(ctx context.Context) ([]Link, error) {
 // Toss asks the mailer to run the tosser.
 func (c *Client) Toss(ctx context.Context) error {
 	return c.request(ctx, http.MethodPost, "/api/control", map[string]string{"action": "toss"}, nil)
+}
+
+// Run asks the mailer to run one of its jobs.
+func (c *Client) Run(ctx context.Context, job string) error {
+	return c.request(ctx, http.MethodPost, "/api/control", map[string]string{"action": "run", "job": job}, nil)
 }
 
 // Call asks the mailer to call a system now.

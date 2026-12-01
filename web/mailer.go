@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log"
 	"net/http"
+	"sort"
 	"strings"
 	"time"
 
@@ -48,7 +49,7 @@ func mailerError(w http.ResponseWriter, err error) {
 	}
 	if errors.As(err, &me) {
 		code := http.StatusBadGateway
-		if me.Code == http.StatusConflict || me.Code == http.StatusBadRequest {
+		if me.Code == http.StatusConflict || me.Code == http.StatusBadRequest || me.Code == http.StatusNotFound {
 			code = me.Code // "a session with this node is already running"
 		}
 		httpError(w, code, "the mailer: "+me.Message)
@@ -85,9 +86,19 @@ func (s *Server) handleMailer(w http.ResponseWriter, r *http.Request) {
 	if st.Queue == nil {
 		st.Queue = []mailer.QueueEntry{}
 	}
+	type job struct {
+		Name string `json:"name"`
+		mailer.JobStatus
+	}
+	jobs := []job{}
+	for name, j := range st.Jobs {
+		jobs = append(jobs, job{Name: name, JobStatus: j})
+	}
+	sort.Slice(jobs, func(a, b int) bool { return jobs[a].Name < jobs[b].Name })
 	writeJSON(w, map[string]any{
 		"configured": true,
 		"connected":  true,
+		"jobs":       jobs,
 		"following":  s.mailerUp.Load(),
 		"address":    st.Address,
 		"version":    st.Version,
@@ -97,6 +108,29 @@ func (s *Server) handleMailer(w http.ResponseWriter, r *http.Request) {
 		"tosser":     st.Tosser,
 		"links":      links,
 	})
+}
+
+// handleMailerRun asks the mailer to run one of its jobs.
+func (s *Server) handleMailerRun(w http.ResponseWriter, r *http.Request) {
+	if s.mailer == nil {
+		httpError(w, http.StatusNotFound, "no mailer is configured (mailer in moread.yaml)")
+		return
+	}
+	var req struct {
+		Job string `json:"job"`
+	}
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096)).Decode(&req); err != nil || strings.TrimSpace(req.Job) == "" {
+		httpError(w, http.StatusBadRequest, "which job?")
+		return
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 10*time.Second)
+	defer cancel()
+	if err := s.mailer.Run(ctx, req.Job); err != nil {
+		mailerError(w, err)
+		return
+	}
+	log.Printf("asked the mailer to run job %s", req.Job)
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 // handleMailerCall asks the mailer to call a system now.

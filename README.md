@@ -63,8 +63,10 @@ tosser; the status bar shows what the mailer does ("Tossing…", "Calling
 2:5083/444…", "Toss 15:28: 5 new, 1 sent"), with a message when a toss or
 a call you started ends; and the **Mailer** dialog (Shift+M) shows the
 tosser's last run, sessions in progress, mail waiting to go out and your
-links, with a **Call** button each. This needs a momail that runs the
-tosser as a job (its `tosser` section) and has `/api/stream`.
+links, with a **Call** button each. If momail has named jobs (its `jobs`
+section), the dialog lists them too, with each one's last run and a **Run**
+button. This needs a momail that runs the tosser as a job (its `tosser`
+section) and has `/api/stream`.
 
 **Asking for a toss without momail's API.** moread creates a semaphore file, the **poke flag**
 (`flags.poke` in `moread.yaml`), when you log out, when you press

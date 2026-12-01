@@ -1347,7 +1347,7 @@ async function poke() {
 
 // ---- The mailer (momail) ----------------------------------------------------------
 
-const mailer = { up: null, text: '', calls: new Set(), timer: 0 };
+const mailer = { up: null, text: '', calls: new Set(), runs: new Set(), timer: 0 };
 
 function fmtTime(iso) {
     const d = new Date(iso);
@@ -1393,6 +1393,14 @@ function onMailerEvent(ev) {
             setMailerStatus('up', `Toss ${fmtTime(d.finished)}: ${tossSummary(d)}`);
             if (!d.ok) toast(`Toss failed: ${d.error || 'see the mailer log'}`, true);
             else if (d.summary && (d.summary.stored || d.summary.exported)) toast(`Tossed: ${tossSummary(d)}`);
+            break;
+        case 'job_finished':
+            // The tosser's own events say it already; this is for the others.
+            if (d.job && d.job !== 'toss' && mailer.runs.has(d.job)) {
+                mailer.runs.delete(d.job);
+                if (d.ok) toast(`${d.job}: done`);
+                else toast(`${d.job} failed: ${d.error || 'exit ' + d.exit_code}`, true);
+            }
             break;
         case 'session_started':
             setMailerStatus('busy', d.direction === 'OUT' ? `Calling ${d.remote}…` : `Session with ${d.remote}…`);
@@ -1456,6 +1464,47 @@ async function loadMailerDialog() {
             for (const pr of s.problems || []) table.append(cells(el('tr'), el('td', 'addr', '!'), pr));
             tb.append(table);
         }
+    }
+
+    // Jobs other than the tosser, with a Run button each.
+    const jobs = (m.jobs || []).filter((j) => j.name !== 'toss');
+    $('#md-jobs-section').hidden = jobs.length === 0;
+    const jb = $('#md-jobs');
+    jb.replaceChildren();
+    if (jobs.length) {
+        const table = el('table');
+        for (const j of jobs) {
+            const state = el('td');
+            if (j.running) {
+                state.textContent = `running since ${fmtTime(j.running.started)}${j.pending ? ', again after' : ''}`;
+            } else if (j.last) {
+                const when = `${fmtTime(j.last.finished)} (${j.last.reason})`;
+                if (j.last.ok) state.textContent = `done ${when}`;
+                else {
+                    state.append(el('span', 'err', `failed ${when}`));
+                    if (j.last.error) state.title = j.last.error;
+                }
+                if (j.last.output) state.title = (state.title ? state.title + '\n\n' : '') + j.last.output;
+            } else {
+                state.textContent = 'not run yet';
+            }
+            const cmd = el('td', 'cmd', j.command);
+            cmd.title = j.command + (j.after_session ? '\n(also after every session that brings files)' : '');
+            const act = el('td', 'act');
+            const b = el('button', 'btn', j.running ? 'Again' : 'Run');
+            b.type = 'button';
+            b.disabled = !m.connected;
+            b.title = j.running ? 'Run it once more when this run ends' : `Run ${j.name} now`;
+            b.addEventListener('click', () => run(async () => {
+                await api('/api/mailer/run', { method: 'POST', body: { job: j.name } });
+                mailer.runs.add(j.name);
+                toast(`Asked the mailer to run ${j.name}.`);
+                loadMailerDialog();
+            }));
+            act.append(b);
+            table.append(cells(el('tr'), el('td', 'addr', j.name), cmd, state, act));
+        }
+        jb.append(table);
     }
 
     const sb = $('#md-sessions');
