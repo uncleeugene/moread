@@ -65,8 +65,9 @@ Squish area, as with any Squish editor), slower on very large areas.
   for the file being moved. A progress event from momail would replace the
   polling.
 - **Test `node.example.yaml` and `node.reference.yaml` in momail and
-  moread too.** Only motoss's tests load them (both were checked by hand
-  against momail 0.6.0-alpha). moread could load them from the motoss
+  moread too.** Only motoss's tests load them (both, and motoss's
+  `docker/config/node.yaml`, were checked by hand against momail
+  0.6.0-alpha). moread could load them from the motoss
   module it depends on, once it depends on a motoss release that has the
   files (it still requires motoss v0.3.1); momail does not depend on
   motoss.
@@ -88,8 +89,9 @@ Squish area, as with any Squish editor), slower on very large areas.
 
 ### Jobs: the API and the semaphores meet
 
-Released in momail 0.6.0-alpha and moread 0.5.0; documented in motoss's
-`node.reference.yaml` and used by its `docker/` setup.
+Released in momail 0.6.0-alpha (the dashboard's panel in 0.6.1-alpha) and
+moread 0.5.0; documented in motoss's `node.reference.yaml` and used by its
+`docker/` setup, which builds momail 0.6.1-alpha and moread 0.5.0.
 
 - **Named jobs** (momail `jobs:`): commands momail runs the way it runs the
   tosser (one at a time, requests during a run fold into one more,
@@ -99,9 +101,9 @@ Released in momail 0.6.0-alpha and moread 0.5.0; documented in motoss's
 - **Started from anywhere:** the API (`run` with `job`), moread's Mailer
   dialog (Run buttons, a toast when it ends), and semaphores, tasks and
   triggers (`run: NAME`; `toss: true` = `run: toss`).
-- **momail's dashboard** has a Jobs panel too (momail#15, released in
-  0.6.1-alpha): state, last run, output, Run buttons. The same PR lets the warning
-  banners be closed for the page's lifetime.
+- **momail's dashboard** has a Jobs panel too (momail#15): state, last
+  run, output, Run buttons. Its warning banners can now be closed until
+  the page is reloaded (nothing is stored).
 - **Actions** the other way round: a semaphore, task or trigger can do what
   the API does with `action:` (`call`, `poll ADDRESS [flavor]`, `scan`,
   `mute`, `unmute`, `reload`).
