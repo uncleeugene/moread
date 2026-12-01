@@ -48,6 +48,42 @@ Known limits compared with the SQLite base: no per-message read state that
 other programs see, no atomic writes (a crash mid-write can damage a
 Squish area, as with any Squish editor), slower on very large areas.
 
+## Someday: momail with modems (EMSI, ZModem, Hydra)
+
+Old-style sessions, for fun: first with telnet nodes over TCP, then a real
+modem.
+
+1. **A session that is not BinkP.** Today a session is BinkP over TCP.
+   Separate the two: the outbound queue, flavors, polls, triggers, jobs,
+   history and dashboard stay as they are; a session type speaks a
+   protocol over a transport (TCP or serial).
+2. **EMSI handshake** (FSC-0056): addresses, password, capabilities.
+   Mostly text, the easy part. FTS-0001/YooHoo only if someone asks.
+3. **ZModem / ZedZap** (CRC-32, escaping, resume from an offset): the
+   minimum everyone speaks, and most of the work.
+4. **Over TCP first:** nodes with `ITN` (telnet) or `IFC` (raw ifcico,
+   port 60179) in the nodelist take EMSI and ZModem over TCP. Real
+   old-style sessions with no hardware.
+5. **Serial and a Hayes modem:** open the port, `ATZ`, `ATDT...`, wait for
+   `CONNECT 33600`, hang up when DCD drops; answer calls with `ATA`.
+   Small code, many modem quirks.
+6. **Hydra** (both directions at once): what serious nodes used. A second,
+   larger protocol.
+7. **The scheduler and the nodelist:**
+   - phone numbers and modem flags (`V34`, `V32B`, `ZYX`);
+   - online hours (`CM`, `Txy`) and Zone Mail Hour;
+   - dialing rules (nodelist numbers to what is dialed here);
+   - choosing per node: BinkP with `IBN`, else EMSI over TCP with `ITN`,
+     else dial when it has a phone number and a modem is configured.
+
+Testing with no phone line: `tcpser` emulates a Hayes modem over TCP;
+peers can be mbcico, ifcico, or BinkleyTerm in DOSBox (which emulates a
+modem too). With hardware: an analog phone adapter on a VoIP line and two
+USB modems; 9600-14400 bps is realistic over VoIP.
+
+Estimate: EMSI and ZModem over TCP, a few sessions; serial and Hayes, one
+or two more; Hydra, a few; the scheduler and nodelist side, one or two.
+
 ## Smaller items
 
 - **Phone layout.** Narrow screens get the rows layout and a sliding area
