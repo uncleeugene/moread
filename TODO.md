@@ -56,29 +56,64 @@ Squish area, as with any Squish editor), slower on very large areas.
 - **Nodelist lookup on real data.** Address suggestions while writing
   netmail are built but only tested with made-up entries: no nodelist was
   indexed on the test node.
-- **Not yet tried against real links:** momail's toss after a real BinkP
-  session (`after_session`), and the Call buttons in moread's Mailer
-  dialog. Both are covered by tests with stand-ins only.
+- **Not yet tried against real links:** the Call buttons in moread's Mailer
+  dialog (tests with stand-ins only). momail's toss after a real BinkP
+  session (`after_session`) has worked: a test session with 2:5083/85 on
+  2026-12-01 tossed 11 packets.
+- **momail's dashboard does not show the tosser or the jobs.** They are in
+  `/api/status` and on `/api/stream`, and moread's Mailer dialog shows
+  them, but momail's own web page does not. motoss's `node.reference.yaml`
+  says runs are "shown in the dashboard": either add a jobs panel (with
+  Run buttons, like moread's) or change that wording.
 - **Live transfer progress.** momail's `/api/stream` sends session start
   and end only; moread's Mailer dialog polls `/api/mailer` every 2 seconds
   for the file being moved. A progress event from momail would replace the
   polling.
-- **Test `node.example.yaml` in momail and moread too.** Only motoss's tests
-  load it. moread could load it from the motoss module it depends on, once
-  it depends on a motoss release that has the file (it still requires
-  motoss v0.3.1); momail does not depend on motoss.
+- **Test `node.example.yaml` and `node.reference.yaml` in momail and
+  moread too.** Only motoss's tests load them (both were checked by hand
+  against momail 0.6.0-alpha). moread could load them from the motoss
+  module it depends on, once it depends on a motoss release that has the
+  files (it still requires motoss v0.3.1); momail does not depend on
+  motoss.
 - **momail: regenerate the OpenAPI client** (`openapi/`): `openapi.yaml`
-  has the `toss` action, `/api/stream` and the tosser's status, the
-  generated client does not.
+  has the `toss` and `run` actions, `/api/stream`, the tosser's and the
+  jobs' status; the generated client has none of them.
 - **momail: create the log file's folder.** momail opens its log file
   without creating the folder, so a fresh data folder needs `logs` made
   by hand (motoss/docker/README.md says so). motoss and moread create
   theirs.
-- **momail releases are built by hand** while GitHub Actions is locked by a
-  billing issue on the account; the release workflow fails on every tag
-  until it is sorted out in GitHub's settings.
+- **Releases are built by hand** (momail's and moread's zips) while GitHub
+  Actions is locked by a billing issue on the account; the release
+  workflow fails on every tag until it is sorted out in GitHub's settings.
+- **Live tests that reach the network** post only to 85.talks and send
+  netmail only to 2:5083/85; point 2:5083/85.100 is for testing. Scratch
+  configs otherwise get made-up hosts and passwords.
 
 ## Done
+
+### Jobs: the API and the semaphores meet
+
+Released in momail 0.6.0-alpha and moread 0.5.0; documented in motoss's
+`node.reference.yaml` and used by its `docker/` setup.
+
+- **Named jobs** (momail `jobs:`): commands momail runs the way it runs the
+  tosser (one at a time, requests during a run fold into one more,
+  `after_session`), each run with its exit code and last lines of output
+  in `/api/status` and on `/api/stream` (`job_started`, `job_finished`).
+  The tosser is the job `toss`; `tosser:` is the short way to write it.
+- **Started from anywhere:** the API (`run` with `job`), moread's Mailer
+  dialog (Run buttons, a toast when it ends), and semaphores, tasks and
+  triggers (`run: NAME`; `toss: true` = `run: toss`).
+- **Actions** the other way round: a semaphore, task or trigger can do what
+  the API does with `action:` (`call`, `poll ADDRESS [flavor]`, `scan`,
+  `mute`, `unmute`, `reload`).
+
+Decisions:
+
+- Each semaphore, task or trigger does exactly one of `command`, `run` or
+  `action`; momail refuses a config with none or several.
+- Jobs have names rather than being addressed by command, so the API never
+  runs arbitrary commands: only what `jobs:` lists.
 
 ### Node suite: momail + motoss + moread
 
