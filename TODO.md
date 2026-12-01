@@ -60,11 +60,6 @@ Squish area, as with any Squish editor), slower on very large areas.
   dialog (tests with stand-ins only). momail's toss after a real BinkP
   session (`after_session`) has worked: a test session with 2:5083/85 on
   2026-12-01 tossed 11 packets.
-- **momail's dashboard does not show the tosser or the jobs.** They are in
-  `/api/status` and on `/api/stream`, and moread's Mailer dialog shows
-  them, but momail's own web page does not. motoss's `node.reference.yaml`
-  says runs are "shown in the dashboard": either add a jobs panel (with
-  Run buttons, like moread's) or change that wording.
 - **Live transfer progress.** momail's `/api/stream` sends session start
   and end only; moread's Mailer dialog polls `/api/mailer` every 2 seconds
   for the file being moved. A progress event from momail would replace the
@@ -104,6 +99,9 @@ Released in momail 0.6.0-alpha and moread 0.5.0; documented in motoss's
 - **Started from anywhere:** the API (`run` with `job`), moread's Mailer
   dialog (Run buttons, a toast when it ends), and semaphores, tasks and
   triggers (`run: NAME`; `toss: true` = `run: toss`).
+- **momail's dashboard** has a Jobs panel too (momail#15, not released
+  yet): state, last run, output, Run buttons. The same PR lets the warning
+  banners be closed for the page's lifetime.
 - **Actions** the other way round: a semaphore, task or trigger can do what
   the API does with `action:` (`call`, `poll ADDRESS [flavor]`, `scan`,
   `mute`, `unmute`, `reload`).
