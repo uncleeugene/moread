@@ -96,13 +96,133 @@ const sameName = (a, b) => (a || '').trim().toLowerCase() === (b || '').trim().t
 
 // ---- Login ------------------------------------------------------------------
 
-function showLogin() {
+async function showLogin() {
     stopEvents();
     $('#app').hidden = true;
     $('#login').hidden = false;
-    $('#login-password').value = '';
-    $('#login-password').focus();
+    // First start: no password yet, so set one up instead of logging in.
+    let needed = false;
+    try { needed = (await api('/api/setup')).needed; } catch (e) { /* show the login */ }
+    $('#login-form').hidden = needed;
+    $('#setup-form').hidden = !needed;
+    if (needed) {
+        $('#setup-code').focus();
+    } else {
+        $('#login-password').value = '';
+        $('#login-password').focus();
+    }
 }
+
+$('#setup-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('#setup-error').textContent = '';
+    if ($('#setup-password').value !== $('#setup-again').value) {
+        $('#setup-error').textContent = 'The passwords differ.';
+        $('#setup-again').select();
+        return;
+    }
+    try {
+        await api('/api/setup', { method: 'POST', body: { code: $('#setup-code').value, password: $('#setup-password').value } });
+        $('#login').hidden = true;
+        $('#setup-form').hidden = true;
+        $('#login-form').hidden = false;
+        start();
+    } catch (err) {
+        $('#setup-error').textContent = err.message;
+        if (err.status === 409) showLogin(); // someone set it up meanwhile
+    }
+});
+
+// ---- Reply in another area -------------------------------------------------
+
+// pickArea asks for an area: type to filter, arrows and Enter to choose.
+// It resolves with the area, or null when cancelled.
+function pickArea(title, areas) {
+    const dlg = $('#area-picker');
+    const filter = $('#picker-filter');
+    const list = $('#picker-list');
+    $('#picker-title').textContent = title;
+    let shown = [];
+    let sel = 0;
+    const draw = () => {
+        const f = filter.value.trim().toLowerCase();
+        shown = areas.filter((a) => !f || a.tag.toLowerCase().includes(f) || (a.description || '').toLowerCase().includes(f));
+        sel = Math.min(sel, Math.max(0, shown.length - 1));
+        list.replaceChildren(...shown.map((a, i) => {
+            const row = el('div', i === sel ? 'sel' : '');
+            row.dataset.i = i;
+            row.append(el('span', null, a.tag), el('span', 'muted', a.description || ''));
+            return row;
+        }));
+        const cur = list.children[sel];
+        if (cur) cur.scrollIntoView({ block: 'nearest' });
+    };
+    return new Promise((resolve) => {
+        let done = false;
+        const finish = (a) => {
+            if (done) return;
+            done = true;
+            filter.removeEventListener('input', onInput);
+            filter.removeEventListener('keydown', onKey);
+            list.removeEventListener('click', onClick);
+            dlg.removeEventListener('close', onClose);
+            if (dlg.open) dlg.close();
+            resolve(a);
+        };
+        const onInput = () => { sel = 0; draw(); };
+        const onKey = (e) => {
+            if (e.key === 'ArrowDown') { sel = Math.min(shown.length - 1, sel + 1); draw(); e.preventDefault(); }
+            else if (e.key === 'ArrowUp') { sel = Math.max(0, sel - 1); draw(); e.preventDefault(); }
+            else if (e.key === 'Enter') { e.preventDefault(); if (shown[sel]) finish(shown[sel]); }
+        };
+        const onClick = (e) => { const r = e.target.closest('[data-i]'); if (r) finish(shown[Number(r.dataset.i)]); };
+        const onClose = () => finish(null); // Esc
+        filter.addEventListener('input', onInput);
+        filter.addEventListener('keydown', onKey);
+        list.addEventListener('click', onClick);
+        dlg.addEventListener('close', onClose);
+        filter.value = '';
+        draw();
+        dlg.showModal();
+        filter.focus();
+    });
+}
+
+// moveReply answers the shown message in another area (GoldED's
+// move-reply): the reply says where the original was posted.
+async function moveReply() {
+    const m = state.msg;
+    if (!m || state.composing) return;
+    const areas = writableAreas().filter((a) => a.id !== m.area_id);
+    const a = await pickArea(`Reply to ${m.from} in area…`, areas);
+    if (a) await openCompose('reply', { areaId: a.id });
+}
+
+// ---- Change password --------------------------------------------------------
+
+$('#btn-password').addEventListener('click', () => {
+    $('#password-form').reset();
+    $('#pw-error').textContent = '';
+    $('#password-dialog').showModal();
+    $('#pw-current').focus();
+});
+$('#pw-cancel').addEventListener('click', () => $('#password-dialog').close());
+$('#password-form').addEventListener('submit', async (e) => {
+    e.preventDefault();
+    $('#pw-error').textContent = '';
+    if ($('#pw-new').value !== $('#pw-again').value) {
+        $('#pw-error').textContent = 'The new passwords differ.';
+        $('#pw-again').select();
+        return;
+    }
+    try {
+        await api('/api/password', { method: 'POST', body: { current: $('#pw-current').value, new: $('#pw-new').value } });
+        $('#password-dialog').close();
+        toast('Password changed.');
+    } catch (err) {
+        $('#pw-error').textContent = err.message;
+    }
+});
 
 $('#login-form').addEventListener('submit', async (e) => {
     e.preventDefault();
@@ -715,6 +835,7 @@ document.querySelector('.msg-toolbar').addEventListener('click', (e) => {
         switch (act) {
             case 'reply': return openCompose('reply');
             case 'netreply': return openCompose('reply', { netmail: true });
+            case 'movereply': return moveReply();
             case 'forward': return openCompose('forward');
             case 'mark': return toggleMark();
             case 'kludges': return toggleKludges();
@@ -966,7 +1087,7 @@ function inField(t) {
 }
 
 document.addEventListener('keydown', (e) => {
-    if ($('#app').hidden || $('#help').open) return;
+    if ($('#app').hidden || document.querySelector('dialog[open]')) return;
 
     if (state.composing) {
         if ((e.ctrlKey || e.metaKey) && e.key === 'Enter') {
@@ -1030,7 +1151,8 @@ document.addEventListener('keydown', (e) => {
         case ']': nextAreaWithUnread(1); break;
         case '[': nextAreaWithUnread(-1); break;
         case 'a': case 'A': $('#areas').focus(); renderAreas(); scrollAreaCursor(); break;
-        case 'r': case 'R': run(() => openCompose('reply')); break;
+        case 'r': run(() => openCompose('reply')); break;
+        case 'R': run(moveReply); break;
         case 'n': case 'N': run(() => openCompose('reply', { netmail: true })); break;
         case 'f': case 'F': run(() => openCompose('forward')); break;
         case 'e': case 'Insert': run(() => openCompose('new')); break;
@@ -1209,6 +1331,7 @@ async function start() {
     clearInterval(start.timer);
     start.timer = setInterval(() => run(refresh), 60000);
     $('#btn-poke').hidden = !state.me.poke;
+    $('#btn-password').hidden = state.me.password_in_config;
     startEvents();
 }
 

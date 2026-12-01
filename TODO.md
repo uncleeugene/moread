@@ -153,15 +153,6 @@ Known limits compared with the SQLite base: no per-message read state that
 other programs see, no atomic writes (a crash mid-write can damage a
 Squish area, as with any Squish editor), slower on very large areas.
 
-## Planned
-
-- **Reply in another area** (GoldED's move-reply). Forward lets you
-  choose the area; a reply always goes to the original's area (or to
-  netmail).
-- **motoss's shared search index.** When motoss maintains the spec's
-  `messages_fts` (`meta.fts = 1`), use it instead of moread's own index.
-  Needs motoss to build it first.
-
 ## Smaller items
 
 - **Phone layout.** Narrow screens get the rows layout and a sliding area

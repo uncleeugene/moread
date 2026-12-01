@@ -19,3 +19,6 @@ services:
       - /path/to/node/data:/home/ftn/.data  # the same volume motoss uses
     environment:
       - TZ=Asia/Almaty
+      # On first start moread prints a setup code: docker compose logs moread.
+      # Or set the password for the first start here instead:
+      # - MOREAD_PASSWORD=change-me

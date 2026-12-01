@@ -4,7 +4,9 @@ import (
 	"bufio"
 	"bytes"
 	"context"
+	"database/sql"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/cookiejar"
@@ -137,7 +139,9 @@ func setup(t *testing.T) *fixture {
 	if err := f.idx.Sync(); err != nil {
 		t.Fatal(err)
 	}
-	f.app = New(cfg, st, f.idx, tpl, "test")
+	if f.app, err = New(cfg, st, f.idx, tpl, "test"); err != nil {
+		t.Fatal(err)
+	}
 	// Short timeouts, as a real server has (longer), to show that the
 	// event stream outlives them.
 	f.srv = httptest.NewUnstartedServer(f.app.Handler())
@@ -792,4 +796,306 @@ func TestWatchBase(t *testing.T) {
 		t.Fatal(err)
 	}
 	wait(true)
+}
+
+// restart starts another server on the same base with cfg, as after a
+// restart of moread, with a fresh browser.
+func (f *fixture) restart(cfg *config.Config) (*fixture, error) {
+	f.t.Helper()
+	app, err := New(cfg, f.app.st, f.idx, f.app.tpl, "test")
+	if err != nil {
+		return nil, err
+	}
+	g := *f
+	g.app, g.cfg = app, cfg
+	g.srv = httptest.NewServer(app.Handler())
+	f.t.Cleanup(g.srv.Close)
+	jar, _ := cookiejar.New(nil)
+	g.client = &http.Client{Jar: jar}
+	return &g, nil
+}
+
+// noPassword is the fixture's configuration with no password set and a
+// data folder of its own.
+func (f *fixture) noPassword() *config.Config {
+	cfg := *f.cfg
+	cfg.PasswordHash, cfg.SessionSecret, cfg.DataDir = "", "", f.t.TempDir()
+	return &cfg
+}
+
+func TestFirstStartSetup(t *testing.T) {
+	f := setup(t)
+	cfg := f.noPassword()
+	g, err := f.restart(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	code := g.app.SetupCode()
+	if len(code) != 14 || strings.Count(code, "-") != 2 {
+		t.Fatalf("setup code %q", code)
+	}
+
+	var st struct{ Needed bool }
+	g.do("GET", "/api/setup", nil, &st, false)
+	if !st.Needed {
+		t.Error("setup not needed on first start")
+	}
+	if c := g.do("POST", "/api/login", map[string]string{"password": "anything at all"}, nil, true); c != 409 {
+		t.Errorf("login before setup: %d", c)
+	}
+	if c := g.do("GET", "/api/me", nil, nil, false); c != 401 {
+		t.Errorf("me before setup: %d", c)
+	}
+	req := map[string]string{"code": code, "password": "a good password"}
+	if c := g.do("POST", "/api/setup", req, nil, false); c != 403 {
+		t.Errorf("setup without X-Moread: %d", c)
+	}
+	if c := g.do("POST", "/api/setup", map[string]string{"code": "AAAA-AAAA-AAAA", "password": "a good password"}, nil, true); c != 401 {
+		t.Errorf("wrong code: %d", c)
+	}
+	if c := g.do("POST", "/api/setup", map[string]string{"code": code, "password": "short"}, nil, true); c != 400 {
+		t.Errorf("short password: %d", c)
+	}
+	// The code as someone might type it: lower case, no dashes.
+	typed := strings.ToLower(strings.ReplaceAll(code, "-", ""))
+	if c := g.do("POST", "/api/setup", map[string]string{"code": typed, "password": "a good password"}, nil, true); c != 200 {
+		t.Fatalf("setup: %d", c)
+	}
+	if c := g.do("GET", "/api/me", nil, nil, false); c != 200 {
+		t.Errorf("not logged in after setup: %d", c)
+	}
+	if c := g.do("POST", "/api/setup", req, nil, true); c != 409 {
+		t.Errorf("second setup: %d", c)
+	}
+	g.do("GET", "/api/setup", nil, &st, false)
+	if st.Needed {
+		t.Error("setup still needed")
+	}
+
+	file := filepath.Join(cfg.DataDir, AuthFile)
+	fi, err := os.Stat(file)
+	if err != nil || fi.Mode().Perm() != 0o600 {
+		t.Fatalf("login file: %v %v", fi, err)
+	}
+	b, _ := os.ReadFile(file)
+	if !strings.Contains(string(b), `"password_hash": "$2a$`) || !strings.Contains(string(b), `"session_secret"`) {
+		t.Errorf("login file: %s", b)
+	}
+
+	// After a restart: no setup, the session still valid, the password works.
+	u, _ := url.Parse(g.srv.URL)
+	cookies := g.client.Jar.Cookies(u)
+	h, err := g.restart(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if h.app.SetupCode() != "" {
+		t.Error("setup code after restart")
+	}
+	u2, _ := url.Parse(h.srv.URL)
+	h.client.Jar.SetCookies(u2, cookies)
+	if c := h.do("GET", "/api/me", nil, nil, false); c != 200 {
+		t.Errorf("session lost on restart: %d", c)
+	}
+	if c := h.do("POST", "/api/login", map[string]string{"password": "a good password"}, nil, true); c != 200 {
+		t.Errorf("login after restart: %d", c)
+	}
+}
+
+func TestChangePassword(t *testing.T) {
+	f := setup(t)
+	// In moread.yaml: change it there.
+	f.login()
+	if c := f.do("POST", "/api/password", map[string]string{"current": "secret-password", "new": "another password"}, nil, true); c != 409 {
+		t.Errorf("change of a configured password: %d", c)
+	}
+
+	cfg := f.noPassword()
+	cfg.InitialPassword = "first password"
+	g, err := f.restart(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if g.app.SetupCode() != "" {
+		t.Error("setup code despite MOREAD_PASSWORD")
+	}
+	if c := g.do("POST", "/api/login", map[string]string{"password": "first password"}, nil, true); c != 200 {
+		t.Fatalf("login with MOREAD_PASSWORD: %d", c)
+	}
+	if c := g.do("POST", "/api/password", map[string]string{"current": "wrong one", "new": "second password"}, nil, true); c != 401 {
+		t.Errorf("wrong current password: %d", c)
+	}
+	if c := g.do("POST", "/api/password", map[string]string{"current": "first password", "new": "short"}, nil, true); c != 400 {
+		t.Errorf("short new password: %d", c)
+	}
+	if c := g.do("POST", "/api/password", map[string]string{"current": "first password", "new": "second password"}, nil, true); c != 200 {
+		t.Fatalf("change password: %d", c)
+	}
+	g.do("POST", "/api/logout", nil, nil, true)
+	if c := g.do("POST", "/api/login", map[string]string{"password": "first password"}, nil, true); c != 401 {
+		t.Errorf("old password still works: %d", c)
+	}
+	if c := g.do("POST", "/api/login", map[string]string{"password": "second password"}, nil, true); c != 200 {
+		t.Errorf("new password: %d", c)
+	}
+
+	// MOREAD_PASSWORD does not override a password chosen since.
+	h, err := g.restart(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c := h.do("POST", "/api/login", map[string]string{"password": "second password"}, nil, true); c != 200 {
+		t.Errorf("chosen password after restart with MOREAD_PASSWORD: %d", c)
+	}
+
+	short := f.noPassword()
+	short.InitialPassword = "short"
+	if _, err := f.restart(short); err == nil {
+		t.Error("a short MOREAD_PASSWORD was accepted")
+	}
+}
+
+func TestReplyInAnotherArea(t *testing.T) {
+	f := setup(t)
+	f.login()
+	// A third area to move the reply to.
+	other := &msgbase.Area{Tag: "RU.OTHER", Kind: msgbase.Echo, DefaultCharset: "CP866", CreatedAt: time.Now()}
+	if err := f.base.CreateArea(other); err != nil {
+		t.Fatal(err)
+	}
+	const moved = "* Answering a msg posted in area RU.TEST."
+
+	var d draftJSON
+	f.do("GET", "/api/draft?mode=reply&orig="+itoa(f.origID), nil, &d, false)
+	if strings.Contains(d.Body, "Answering") {
+		t.Errorf("ordinary reply says it moved:\n%s", d.Body)
+	}
+
+	f.do("GET", "/api/draft?mode=reply&orig="+itoa(f.origID)+"&area="+itoa(other.ID), nil, &d, false)
+	if d.AreaID != other.ID || !strings.HasPrefix(d.Body, moved+"\n\nHello Иван!") || d.To != "Иван Петров" {
+		t.Fatalf("moved reply draft: area %d to %q\n%s", d.AreaID, d.To, d.Body)
+	}
+	var saved struct{ ID int64 }
+	f.do("POST", "/api/messages", saveRequest{AreaID: other.ID, To: d.To, Subject: d.Subject, Body: d.Body, OrigID: f.origID}, &saved, true)
+	m, _ := f.base.Get(saved.ID)
+	if m.AreaID != other.ID || m.Reply != "2:5020/1 0badf00d" || !bytes.Contains(m.Text, cp866(moved)) {
+		t.Errorf("saved moved reply: area %d reply %q text %q", m.AreaID, m.Reply, m.Text)
+	}
+
+	// A netmail reply to echomail says where the original was, too.
+	f.do("GET", "/api/draft?mode=reply&netmail=1&orig="+itoa(f.origID), nil, &d, false)
+	if !d.Netmail || !strings.HasPrefix(d.Body, moved) {
+		t.Errorf("netmail reply:\n%s", d.Body)
+	}
+}
+
+// sharedIndex builds the tosser's full-text index (spec Section 5.6) in
+// the fixture's base, the way motoss does with search_index on, and
+// returns a function that indexes one more message.
+func (f *fixture) sharedIndex() func(id int64, subject, from, to, body string) {
+	f.t.Helper()
+	db, err := sql.Open("sqlite", filepath.Join(f.dir, "msgbase.sqlite"))
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	f.t.Cleanup(func() { db.Close() })
+	for _, stmt := range []string{
+		`CREATE VIRTUAL TABLE messages_fts USING fts5(subject, from_name, to_name, body,
+			content = '', tokenize = 'unicode61 remove_diacritics 2')`,
+		`INSERT INTO meta (key, value) VALUES ('fts', '1')`,
+	} {
+		if _, err := db.Exec(stmt); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+	return func(id int64, subject, from, to, body string) {
+		if _, err := db.Exec(`INSERT INTO messages_fts (rowid, subject, from_name, to_name, body) VALUES (?, ?, ?, ?, ?)`,
+			id, subject, from, to, body); err != nil {
+			f.t.Fatal(err)
+		}
+	}
+}
+
+func TestSharedSearch(t *testing.T) {
+	f := setup(t)
+	f.login()
+	dec := func(b []byte, msgCS, areaCS string) string {
+		if msgCS == "" {
+			msgCS = areaCS
+		}
+		return charset.Decode(b, msgCS, f.cfg.Charset)
+	}
+	ownPath := filepath.Join(t.TempDir(), "own.sqlite")
+	auto := search.NewAuto(f.app.st, dec, f.cfg.Charset, ownPath)
+	defer auto.Close()
+
+	// Without the tosser's index: moread's own.
+	auto.Sync()
+	if hits, err := auto.Search("моск", 0, 50); err != nil || len(hits) != 1 {
+		t.Fatalf("own index: %v %v", hits, err)
+	}
+
+	// The tosser builds its index: used from the next search on. It has
+	// the original (as motoss indexes it) and a row of a message deleted
+	// by another program, under a word nothing else has.
+	put := f.sharedIndex()
+	put(f.origID, "Проверка", "Иван Петров", "All", "Привет, All!\n ЕЕ> старая цитата\n * Origin: Где-то в Москве (2:5020/1)\n")
+	put(99999, "gone", "nobody", "All", "призрак")
+	if !auto.Ready() || !auto.Available() {
+		t.Error("shared index not ready")
+	}
+	hits, err := auto.Search("моск", 0, 50)
+	if err != nil || len(hits) != 1 || hits[0].ID != f.origID {
+		t.Fatalf("shared search: %v %v", hits, err)
+	}
+	if !strings.Contains(hits[0].Snippet, "Москве") {
+		t.Errorf("excerpt: %q", hits[0].Snippet)
+	}
+	if hits, _ := auto.Search("призрак", 0, 50); len(hits) != 0 {
+		t.Errorf("a deleted message's row was returned: %v", hits)
+	}
+	if hits, _ := auto.Search("from:иван", f.netID, 50); len(hits) != 0 {
+		t.Errorf("area filter: %v", hits)
+	}
+
+	// Unsent messages are not in the tosser's index yet, but are found.
+	var saved struct{ ID int64 }
+	f.do("POST", "/api/messages", saveRequest{AreaID: f.echoID, To: "All", Subject: "Арбуз", Body: "Спелый арбуз из Москвы."}, &saved, true)
+	hits, _ = auto.Search("арбуз", 0, 50)
+	if len(hits) != 1 || hits[0].ID != saved.ID || !strings.Contains(hits[0].Snippet, "арбуз") {
+		t.Errorf("unsent message: %v", hits)
+	}
+	// Newest first, the unsent one among the tosser's results.
+	hits, _ = auto.Search("моск", 0, 50)
+	if len(hits) != 2 || hits[0].ID != saved.ID || hits[1].ID != f.origID {
+		t.Errorf("merged results: %v", hits)
+	}
+	if hits, _ := auto.Search("арбуз", f.netID, 50); len(hits) != 0 {
+		t.Errorf("unsent message outside the area: %v", hits)
+	}
+
+	// While the tosser's index is used, moread's own is not kept up to date.
+	before, _ := os.Stat(ownPath)
+	auto.Sync()
+	if after, _ := os.Stat(ownPath); !after.ModTime().Equal(before.ModTime()) {
+		t.Error("own index written while the tosser's is in use")
+	}
+
+	// The tosser's index is turned off: back to moread's own, no restart.
+	db, _ := sql.Open("sqlite", filepath.Join(f.dir, "msgbase.sqlite"))
+	db.Exec(`DELETE FROM meta WHERE key = 'fts'`)
+	db.Close()
+	auto.Sync()
+	if hits, err := auto.Search("арбуз", 0, 50); err != nil || len(hits) != 1 {
+		t.Errorf("own index after the tosser's went: %v %v", hits, err)
+	}
+
+	// No index of its own, and none from the tosser: search is off.
+	none := search.NewAuto(f.app.st, dec, f.cfg.Charset, "")
+	if none.Available() {
+		t.Error("search available with no index at all")
+	}
+	if _, err := none.Search("арбуз", 0, 50); !errors.Is(err, search.ErrOff) {
+		t.Errorf("search with no index: %v", err)
+	}
 }

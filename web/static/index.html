@@ -25,6 +25,30 @@
     <button type="submit" class="btn primary">Enter</button>
     <p id="login-error" class="error" role="alert"></p>
   </form>
+
+  <!-- First start: no password yet -->
+  <form id="setup-form" class="login-card" autocomplete="off" hidden>
+    <div class="wordmark">moread<span class="cursor">▌</span></div>
+    <p class="login-sub">first start</p>
+    <p class="setup-help">No password is set yet. moread printed a setup code when it
+      started; find it in its log (<code>docker compose logs moread</code>), then choose
+      your password.</p>
+    <label class="field">
+      <span>Setup code</span>
+      <input id="setup-code" class="code-input" placeholder="XXXX-XXXX-XXXX" required autocomplete="off" spellcheck="false">
+    </label>
+    <input type="text" name="username" autocomplete="username" hidden>
+    <label class="field">
+      <span>Password (at least 8 characters)</span>
+      <input id="setup-password" type="password" autocomplete="new-password" minlength="8" required>
+    </label>
+    <label class="field">
+      <span>Password again</span>
+      <input id="setup-again" type="password" autocomplete="new-password" minlength="8" required>
+    </label>
+    <button type="submit" class="btn primary">Set password and enter</button>
+    <p id="setup-error" class="error" role="alert"></p>
+  </form>
 </div>
 
 <!-- Application -->
@@ -50,6 +74,7 @@
       <option value="golded">GoldED</option>
     </select>
     <button id="btn-help" class="icon-btn" title="Keys (?)" aria-label="Keys">?</button>
+    <button id="btn-password" class="icon-btn" title="Change password" aria-label="Change password" hidden><svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="8" cy="15" r="4"/><path d="M10.85 12.15 19 4M17 6l2 2M15 8l2 2"/></svg></button>
     <button id="btn-logout" class="icon-btn" title="Log out" aria-label="Log out">⏻</button>
   </header>
 
@@ -91,6 +116,7 @@
             <div class="spacer"></div>
             <button class="btn" data-act="reply" title="Reply (R)">↩ Reply</button>
             <button class="btn" data-act="netreply" title="Reply by netmail (N)">✉ Netmail</button>
+            <button class="btn" data-act="movereply" title="Reply in another area (Shift+R)">⇄ Reply in…</button>
             <button class="btn" data-act="forward" title="Forward (F)">↪ Forward</button>
             <button class="btn" data-act="mark" title="Mark (M)" id="btn-mark">☆</button>
             <button class="btn" data-act="kludges" title="Show kludges (V)">⌥</button>
@@ -159,6 +185,33 @@
 </div>
 
 <!-- Help -->
+<dialog id="area-picker" class="help picker">
+  <h2 id="picker-title">Reply in area</h2>
+  <input id="picker-filter" type="search" placeholder="Type to filter areas" autocomplete="off" spellcheck="false">
+  <div id="picker-list" class="picker-list" role="listbox"></div>
+  <p class="muted picker-hint"><kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Enter</kbd> open · <kbd>Esc</kbd> cancel</p>
+</dialog>
+
+<dialog id="password-dialog" class="help">
+  <form id="password-form" autocomplete="off">
+    <h2>Change password</h2>
+    <input type="text" name="username" autocomplete="username" hidden>
+    <div class="pw-grid">
+      <label class="field"><span>Current password</span>
+        <input id="pw-current" type="password" autocomplete="current-password" required></label>
+      <label class="field"><span>New password (at least 8 characters)</span>
+        <input id="pw-new" type="password" autocomplete="new-password" minlength="8" required></label>
+      <label class="field"><span>New password again</span>
+        <input id="pw-again" type="password" autocomplete="new-password" minlength="8" required></label>
+    </div>
+    <p id="pw-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" id="pw-cancel" class="btn">Cancel</button>
+      <button type="submit" class="btn primary">Change</button>
+    </div>
+  </form>
+</dialog>
+
 <dialog id="help" class="help">
   <h2>Keys</h2>
   <div class="keys">
@@ -172,6 +225,7 @@
     <div><kbd>E</kbd> or <kbd>Ins</kbd></div><div>new message</div>
     <div><kbd>Shift+E</kbd></div><div>edit a message that has not been sent yet</div>
     <div><kbd>R</kbd></div><div>reply with quote</div>
+    <div><kbd>Shift+R</kbd></div><div>reply in another area</div>
     <div><kbd>N</kbd></div><div>reply by netmail</div>
     <div><kbd>F</kbd></div><div>forward</div>
     <div><kbd>M</kbd></div><div>mark / unmark</div>

@@ -32,8 +32,12 @@ what you write to motoss to send.
 - Searches all areas at once: type in the filter box and press Enter.
   Words match by their beginning and all must match; `"a phrase"`,
   `from:`, `to:` and `subj:` narrow it down. Found words are marked in the
-  message. moread keeps its own full-text index for this, next to the
-  message base, and builds it on first start.
+  message. With motoss's `search_index` on, moread searches motoss's index
+  in the message base; otherwise it keeps a full-text index of its own,
+  next to the message base, built on first start. It switches by itself
+  when motoss's index comes or goes.
+- Reply in another area (Shift+R, GoldED's move-reply): pick the area,
+  and the reply says where the original was posted.
 - Keyboard first: ←/→ between messages, Space to read on, R to reply,
   N to reply by netmail, E for a new message, ? for all keys.
 - Two layouts: rows (the list above the message) and columns (areas, list
@@ -80,16 +84,23 @@ after each message.
 
 ```sh
 go build .
-./moread passwd                  # prints a password_hash line
-cp moread.example.yaml moread.yaml && $EDITOR moread.yaml
+cp moread.example.yaml moread.yaml && $EDITOR moread.yaml   # message_base, name
 ./moread -c moread.yaml
 ```
 
-Then open http://127.0.0.1:8090.
+On first start moread prints a **setup code** in its log. Open
+http://127.0.0.1:8090, enter the code and choose your password. moread keeps
+it (as a bcrypt hash) in `moread-auth.json` in its data folder, by default
+the message base's folder; the page can change it later (the key button in the top bar).
+
+Instead of the setup code you can set `MOREAD_PASSWORD` for the first
+start, or put a `password_hash` in `moread.yaml` (`moread passwd` makes
+one); a hash in the configuration always wins.
 
 In Docker, see `Dockerfile` and `docker-compose.yaml`: moread mounts the
 same data volume as motoss. The base must be on a local volume, and both
-programs must run as the same user.
+programs must run as the same user. After `docker compose up -d`, the
+setup code is in `docker compose logs moread`.
 
 ## Security
 
@@ -99,6 +110,11 @@ an `X-Moread` header, which other sites cannot send. After 10 failed logins
 in 15 minutes, logins from that address are refused for a while. The page
 has a strict Content-Security-Policy, and message text is only ever put on
 the page as text.
+
+On first start, only someone with the setup code from moread's log can
+choose the password, so an open port cannot be claimed by whoever finds it
+first. The code changes on every start until a password is set, and wrong
+codes count towards the same lock-out as wrong passwords.
 
 moread speaks plain HTTP. To reach it from anywhere but the machine itself,
 put a reverse proxy with HTTPS in front of it and set `secure_cookie: true`.

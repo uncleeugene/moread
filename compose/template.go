@@ -13,7 +13,9 @@ import (
 
 // DefaultTemplate is used when no template file is configured. It follows
 // GoldED's template language, as gossiped does.
-const DefaultTemplate = `Hello @pseudo!
+const DefaultTemplate = `@Moved* Answering a msg posted in area @OEcho.
+@Moved
+Hello @pseudo!
 @New
 @Position
 @Quoted@ODate @OTime, @OName wrote to @DName:
@@ -75,6 +77,10 @@ type Vars struct {
 	Subject             string
 	Now                 time.Time
 	Quote, Message      []string // the quoted and the forwarded original
+	// Moved is a reply written in another area than the original's
+	// (GoldED's move-reply, and netmail replies to echomail): the
+	// template's @Moved lines say where the original is.
+	Moved bool
 }
 
 // sections are the line prefixes that select lines by mode; any other
@@ -124,6 +130,10 @@ func (t Template) Render(mode Mode, v Vars) (lines []string, cursor int) {
 			emit(l)
 		case "@New":
 			if mode == New {
+				emit(rest)
+			}
+		case "@Moved":
+			if mode == Reply && v.Moved {
 				emit(rest)
 			}
 		case "@Quoted":

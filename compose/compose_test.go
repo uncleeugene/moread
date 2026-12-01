@@ -201,3 +201,32 @@ func TestReSubject(t *testing.T) {
 		}
 	}
 }
+
+func TestTemplateMoved(t *testing.T) {
+	tpl := ParseTemplate(DefaultTemplate)
+	v := Vars{CName: "Eugene Erokhin", Pseudo: "Ivan Petrov", DName: "All", OName: "Ivan Petrov",
+		OEcho: "RU.TEST", Quote: []string{" IP> Hi"}}
+	lines, _ := tpl.Render(Reply, v)
+	if strings.Contains(strings.Join(lines, "\n"), "Answering") {
+		t.Errorf("an ordinary reply says it moved:\n%s", strings.Join(lines, "\n"))
+	}
+	v.Moved = true
+	lines, cursor := tpl.Render(Reply, v)
+	if lines[0] != "* Answering a msg posted in area RU.TEST." || lines[1] != "" || lines[2] != "Hello Ivan!" {
+		t.Errorf("moved reply:\n%s", strings.Join(lines, "\n"))
+	}
+	if cursor != 3 {
+		t.Errorf("cursor %d, want 3", cursor)
+	}
+	// New messages never say it, even with Moved set.
+	lines, _ = tpl.Render(New, v)
+	if strings.Contains(strings.Join(lines, "\n"), "Answering") {
+		t.Error("a new message says it moved")
+	}
+	// gossiped's own template writes it the GoldED way.
+	g := ParseTemplate("@Moved\n@Moved*** Answering a msg posted in area @OEcho.\n@Moved\nHello @pseudo!\n")
+	lines, _ = g.Render(Reply, v)
+	if strings.Join(lines, "|") != "|*** Answering a msg posted in area RU.TEST.||Hello Ivan!" {
+		t.Errorf("gossiped template: %q", lines)
+	}
+}

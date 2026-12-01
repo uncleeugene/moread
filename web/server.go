@@ -25,7 +25,7 @@ var staticFiles embed.FS
 type Server struct {
 	cfg     *config.Config
 	st      *store.Store
-	idx     *search.Index // nil: search is off
+	idx     search.Searcher // nil: search is off
 	tpl     compose.Template
 	auth    *auth
 	version string
@@ -37,10 +37,14 @@ type Server struct {
 }
 
 // New makes the server.
-func New(cfg *config.Config, st *store.Store, idx *search.Index, tpl compose.Template, version string) *Server {
+func New(cfg *config.Config, st *store.Store, idx search.Searcher, tpl compose.Template, version string) (*Server, error) {
+	a, err := newAuth(cfg)
+	if err != nil {
+		return nil, err
+	}
 	s := &Server{
 		cfg: cfg, st: st, idx: idx, tpl: tpl, version: version,
-		auth:      newAuth(cfg.PasswordHash, cfg.SessionSecret, cfg.SessionDays, cfg.SecureCookie),
+		auth:      a,
 		scans:     make(chan struct{}, 1),
 		flagEvery: 5 * time.Second,
 		baseEvery: 2 * time.Second,
@@ -48,8 +52,12 @@ func New(cfg *config.Config, st *store.Store, idx *search.Index, tpl compose.Tem
 	if len(cfg.ScanCommand) > 0 {
 		go s.scanLoop()
 	}
-	return s
+	return s, nil
 }
+
+// SetupCode is the one-time code for the first-start setup, "" once a
+// password is set.
+func (s *Server) SetupCode() string { return s.auth.SetupCode() }
 
 // Handler returns the HTTP handler.
 func (s *Server) Handler() http.Handler {
@@ -80,6 +88,15 @@ func (s *Server) Handler() http.Handler {
 		s.auth.handleLogin(w, r)
 	})
 	mux.Handle("POST /api/logout", s.auth.require(http.HandlerFunc(s.handleLogout)))
+	mux.HandleFunc("GET /api/setup", s.auth.handleSetupNeeded)
+	mux.HandleFunc("POST /api/setup", func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-Moread") != "1" {
+			httpError(w, http.StatusForbidden, "missing X-Moread header")
+			return
+		}
+		s.auth.handleSetup(w, r)
+	})
+	mux.Handle("POST /api/password", s.auth.require(http.HandlerFunc(s.auth.handlePassword)))
 	mux.Handle("/api/", s.auth.require(api))
 
 	static, _ := fs.Sub(staticFiles, "static")

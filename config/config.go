@@ -47,11 +47,16 @@ type Config struct {
 	// QuoteMargin wraps quoted lines to this width; 0 disables (default 72).
 	QuoteMargin *int `yaml:"quote_margin"`
 
-	// PasswordHash is the bcrypt hash of the login password
-	// (make one with: moread passwd).
+	// DataDir is where moread keeps its own files: the login file and, by
+	// default, the search index. Default: the message base's folder.
+	DataDir string `yaml:"data_dir"`
+
+	// PasswordHash is the bcrypt hash of the login password (make one with:
+	// moread passwd). Optional: without it, the password is set on first
+	// start and kept in the login file in DataDir.
 	PasswordHash string `yaml:"password_hash"`
-	// SessionSecret signs login cookies, so that logins survive a restart.
-	// Optional: without it, a random one is made at start-up.
+	// SessionSecret signs login cookies. Optional: without it, one is made
+	// and kept in the login file, so logins survive a restart.
 	SessionSecret string `yaml:"session_secret"`
 	// SessionDays is how long a login lasts (default 30).
 	SessionDays int `yaml:"session_days"`
@@ -71,6 +76,10 @@ type Config struct {
 	// ["motoss", "-c", "/etc/ftn/motoss.yaml", "scan"], so that it goes out
 	// at once. Optional.
 	ScanCommand []string `yaml:"scan_command"`
+
+	// InitialPassword sets the password on first start, if none is set
+	// yet (from the MOREAD_PASSWORD environment variable).
+	InitialPassword string `yaml:"-"`
 
 	// MainAddr is Address parsed (or the base's system address).
 	MainAddr ftn.Addr `yaml:"-"`
@@ -113,10 +122,14 @@ func Load(path string) (*Config, error) {
 	c.Template = abs(c.Template)
 	c.Flags.Poke = abs(c.Flags.Poke)
 	c.Flags.NewMail = abs(c.Flags.NewMail)
+	if c.DataDir == "" && c.MessageBase != "" {
+		c.DataDir = filepath.Dir(c.MessageBase)
+	}
+	c.DataDir = abs(c.DataDir)
 	switch c.SearchIndex {
 	case "off":
 	case "":
-		c.SearchIndex = filepath.Join(filepath.Dir(c.MessageBase), "moread-search.sqlite")
+		c.SearchIndex = filepath.Join(c.DataDir, "moread-search.sqlite")
 	default:
 		c.SearchIndex = abs(c.SearchIndex)
 	}
@@ -144,9 +157,6 @@ func Load(path string) (*Config, error) {
 	}
 	if c.Name == "" {
 		errs = append(errs, errors.New("name is required"))
-	}
-	if c.PasswordHash == "" {
-		errs = append(errs, errors.New("password_hash is required (make one with: moread passwd)"))
 	}
 	if !charset.Known(c.Charset) {
 		errs = append(errs, fmt.Errorf("charset %q is not known", c.Charset))

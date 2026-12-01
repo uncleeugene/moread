@@ -494,3 +494,27 @@ func (s *Store) NewestReceived() (int64, error) {
 	}
 	return id, err
 }
+
+// SharedFTS reports whether the base has the tosser's complete full-text
+// index (message base spec, Section 5.6).
+func (s *Store) SharedFTS() bool {
+	var v string
+	s.db.QueryRow(`SELECT value FROM meta WHERE key = 'fts'`).Scan(&v)
+	return v == "1"
+}
+
+// SearchShared runs an FTS5 query on the tosser's index, newest first,
+// joined with messages: rows the index keeps for messages deleted by other
+// programs drop out there. areaID 0 searches every area.
+func (s *Store) SearchShared(expr string, areaID int64, limit int) ([]int64, error) {
+	q := `SELECT m.id FROM messages_fts JOIN messages m ON m.id = messages_fts.rowid
+		WHERE messages_fts MATCH ?`
+	args := []any{expr}
+	if areaID != 0 {
+		q += ` AND m.area_id = ?`
+		args = append(args, areaID)
+	}
+	q += ` ORDER BY m.id DESC LIMIT ?`
+	args = append(args, limit)
+	return s.ids(q, args...)
+}

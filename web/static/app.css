@@ -107,6 +107,7 @@ kbd {
     background: transparent; cursor: pointer; color: var(--text-2); font-size: 16px;
 }
 .icon-btn:hover { background: var(--hover); color: var(--text); }
+.icon-btn svg { display: block; margin: auto; }
 input, select, textarea {
     background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); padding: 5px 8px;
 }
@@ -131,6 +132,18 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
 .login-sub { margin: -10px 0 4px; color: var(--text-2); font-family: var(--mono); font-size: 12px; }
 .field { display: grid; gap: 4px; }
 .field span { font-size: 12px; color: var(--text-2); }
+.setup-help { margin: -4px 0 4px; font-size: 13px; color: var(--text-2); line-height: 1.5; }
+.setup-help code, .code-input { font-family: var(--mono); }
+.code-input { letter-spacing: .08em; text-transform: uppercase; }
+.pw-grid { display: grid; gap: 12px; margin-bottom: 8px; }
+.picker { max-width: 440px; }
+#picker-filter { width: 100%; margin-bottom: 8px; font-family: var(--mono); }
+.picker-list { max-height: 50vh; overflow: auto; border: 1px solid var(--border); border-radius: var(--radius); }
+.picker-list div { display: flex; gap: 10px; padding: 5px 10px; cursor: pointer; font: 13px var(--mono); }
+.picker-list div .muted { font-family: var(--ui-font); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.picker-list div.sel { background: var(--sel); color: var(--sel-text, inherit); }
+.picker-hint { margin: 8px 0 0; font-size: 12px; }
+.dialog-actions { display: flex; justify-content: flex-end; gap: 8px; }
 
 /* ---- Layout -------------------------------------------------------------- */
 .app {

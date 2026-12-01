@@ -87,25 +87,27 @@ func serve(cfgPath string) error {
 	}
 	defer st.Close()
 
-	var idx *search.Index
-	if cfg.SearchIndex != "off" {
-		dec := func(b []byte, msgCS, areaCS string) string {
-			name := msgCS
-			if name == "" {
-				name = areaCS
-			}
-			return charset.Decode(b, name, cfg.Charset)
+	// Search uses the tosser's index when the base has one (motoss with
+	// search_index: true), else moread's own, unless that is turned off.
+	dec := func(b []byte, msgCS, areaCS string) string {
+		name := msgCS
+		if name == "" {
+			name = areaCS
 		}
-		if idx, err = search.Open(cfg.SearchIndex, st, dec, cfg.Charset); err != nil {
-			// Reading and writing work without it.
-			log.Printf("search is off: %v", err)
-			idx = nil
-		} else {
-			defer idx.Close()
-		}
+		return charset.Decode(b, name, cfg.Charset)
 	}
+	ownIndex := cfg.SearchIndex
+	if ownIndex == "off" {
+		ownIndex = ""
+	}
+	idx := search.NewAuto(st, dec, cfg.Charset, ownIndex)
+	defer idx.Close()
 
-	app := web.New(cfg, st, idx, tpl, Version)
+	cfg.InitialPassword = os.Getenv("MOREAD_PASSWORD")
+	app, err := web.New(cfg, st, idx, tpl, Version)
+	if err != nil {
+		return err
+	}
 	srv := &http.Server{
 		Addr:              cfg.Listen,
 		Handler:           app.Handler(),
@@ -127,6 +129,20 @@ func serve(cfgPath string) error {
 		srv.Shutdown(sctx)
 	}()
 	log.Printf("moread %s: %s for %s, listening on http://%s", Version, cfg.MessageBase, cfg.Name, cfg.Listen)
+	if code := app.SetupCode(); code != "" {
+		host := cfg.Listen
+		if strings.HasPrefix(host, "0.0.0.0:") || strings.HasPrefix(host, ":") {
+			host = "<this host>" + host[strings.LastIndex(host, ":"):]
+		}
+		log.Printf("")
+		log.Printf("  First start: no password is set yet.")
+		log.Printf("  Open http://%s/ and enter this setup code to choose one:", host)
+		log.Printf("")
+		log.Printf("      %s", code)
+		log.Printf("")
+		log.Printf("  (Or set MOREAD_PASSWORD, or password_hash in moread.yaml.)")
+		log.Printf("")
+	}
 	if !st.HasNodelist() {
 		log.Printf("no nodelist index: address lookup is off")
 	}

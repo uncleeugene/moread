@@ -109,8 +109,10 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"version":   s.version,
 		"nodelist":  s.st.HasNodelist(),
 		"scan":      len(s.cfg.ScanCommand) > 0,
-		"search":    s.idx != nil,
+		"search":    s.idx != nil && s.idx.Available(),
 		"poke":      s.cfg.Flags.Poke != "",
+		// The page offers "Change password" unless it is in moread.yaml.
+		"password_in_config": s.cfg.PasswordHash != "",
 	})
 }
 
@@ -534,6 +536,7 @@ func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
 		switch mode {
 		case "reply":
 			tmode = compose.Reply
+			vars.Moved = target.ID != origArea.ID
 			d.To, d.Subject = vars.OName, compose.ReSubject(vars.Subject)
 			if netmail {
 				d.ToAddr = orig.OrigAddr
@@ -804,7 +807,7 @@ type hitJSON struct {
 }
 
 func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
-	if s.idx == nil {
+	if s.idx == nil || !s.idx.Available() {
 		httpError(w, http.StatusNotFound, "search is off")
 		return
 	}
@@ -812,6 +815,10 @@ func (s *Server) handleSearch(w http.ResponseWriter, r *http.Request) {
 	areaID, _ := strconv.ParseInt(q.Get("area"), 10, 64)
 	limit := 300
 	hits, err := s.idx.Search(q.Get("q"), areaID, limit)
+	if errors.Is(err, search.ErrOff) {
+		httpError(w, http.StatusNotFound, err.Error())
+		return
+	}
 	if errors.Is(err, search.ErrEmpty) {
 		httpError(w, http.StatusBadRequest, err.Error())
 		return
