@@ -74,10 +74,6 @@ Squish area, as with any Squish editor), slower on very large areas.
 - **momail: regenerate the OpenAPI client** (`openapi/`): `openapi.yaml`
   has the `toss` and `run` actions, `/api/stream`, the tosser's and the
   jobs' status; the generated client has none of them.
-- **momail: create the log file's folder.** momail opens its log file
-  without creating the folder, so a fresh data folder needs `logs` made
-  by hand (motoss/docker/README.md says so). motoss and moread create
-  theirs.
 - **Releases are built by hand** (momail's and moread's zips) while GitHub
   Actions is locked by a billing issue on the account; the release
   workflow fails on every tag until it is sorted out in GitHub's settings.
@@ -86,6 +82,16 @@ Squish area, as with any Squish editor), slower on very large areas.
   configs otherwise get made-up hosts and passwords.
 
 ## Done
+
+### momail's logs (0.6.2-alpha)
+
+- momail creates its log folders, so a fresh data folder needs no
+  `mkdir logs`.
+- `session_log` is no longer written. Sessions go to the main log (a
+  `SESSION` line) and to `session_history` (`sessions.jsonl`, 90 days,
+  with failure reasons). `analyze_logs.py` reads that file and still
+  accepts an old `session.log`. An old `session_log` setting only fills a
+  new history once, and momail warns that the key is no longer used.
 
 ### Jobs: the API and the semaphores meet
 
