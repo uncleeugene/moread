@@ -89,6 +89,7 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/events", s.handleEvents)
 	api.HandleFunc("GET /api/mailer", s.handleMailer)
 	api.HandleFunc("POST /api/mailer/call", s.handleMailerCall)
+	api.HandleFunc("POST /api/mailer/run", s.handleMailerRun)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) {

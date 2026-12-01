@@ -39,17 +39,24 @@ func newFakeMailer(t *testing.T) *fakeMailer {
 		fmt.Fprint(w, `{"address":"2:5083/85","version":"0.4.1-alpha","muted":false,
 			"sessions":{"s1":{"remote":"2:5083/444","direction":"OUT","state":"Receiving","current_file":"0000ffff.su0","file_pos":40,"file_size":100,"files_received":1}},
 			"outbound_queue":[{"address":"2:5083/444","flavor":"Normal","files":2,"echomail_size":2048}],
-			"tosser":{"configured":true,"pending":false,"last":{"reason":"API","ok":true,"summary":{"packets":1,"stored":3,"exported":1,"areas":{"RU.TEST":3}}}}}`)
+			"tosser":{"configured":true,"pending":false,"last":{"reason":"API","ok":true,"summary":{"packets":1,"stored":3,"exported":1,"areas":{"RU.TEST":3}}}},
+			"jobs":{"toss":{"command":"motoss toss --json scan","after_session":true},
+				"backup":{"command":"backup.sh","last":{"job":"backup","reason":"task","ok":false,"exit_code":3,"error":"exit status 3: disk full","output":"copying\ndisk full"}}}}`)
 	}))
 	mux.HandleFunc("/api/links", auth(func(w http.ResponseWriter, r *http.Request) {
 		fmt.Fprint(w, `[{"address":"2:5083/444","active":true,"stats":{"failed_in_a_row":0}}]`)
 	}))
 	mux.HandleFunc("/api/control", auth(func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Action, Address string }
+		var req struct{ Action, Address, Job string }
 		json.NewDecoder(r.Body).Decode(&req)
 		m.mu.Lock()
-		m.actions = append(m.actions, strings.TrimSpace(req.Action+" "+req.Address))
+		m.actions = append(m.actions, strings.TrimSpace(req.Action+" "+req.Address+req.Job))
 		m.mu.Unlock()
+		if req.Action == "run" && req.Job != "backup" && req.Job != "toss" {
+			w.WriteHeader(http.StatusNotFound)
+			fmt.Fprintf(w, `{"status":"error","message":"no such job: %q"}`, req.Job)
+			return
+		}
 		if req.Address == "2:5083/999" {
 			w.WriteHeader(http.StatusConflict)
 			fmt.Fprint(w, `{"status":"error","message":"the node is suspended; resume it first"}`)
@@ -226,5 +233,51 @@ func TestMailerEventsReachThePage(t *testing.T) {
 	m.srv.CloseClientConnections()
 	if d := next(); !strings.Contains(d, `"up":false`) {
 		t.Errorf("lost mailer: %s", d)
+	}
+}
+
+func TestMailerJobs(t *testing.T) {
+	f, m := withMailer(t)
+	var st struct {
+		Jobs []struct {
+			Name    string
+			Command string
+			Last    *struct {
+				OK       bool
+				ExitCode int `json:"exit_code"`
+				Output   string
+			}
+		}
+	}
+	f.do("GET", "/api/mailer", nil, &st, false)
+	if len(st.Jobs) != 2 || st.Jobs[0].Name != "backup" || st.Jobs[1].Name != "toss" {
+		t.Fatalf("jobs: %+v", st.Jobs)
+	}
+	if l := st.Jobs[0].Last; l == nil || l.OK || l.ExitCode != 3 || !strings.Contains(l.Output, "disk full") {
+		t.Errorf("backup's last run: %+v", l)
+	}
+
+	if c := f.do("POST", "/api/mailer/run", map[string]string{"job": "backup"}, nil, true); c != 200 {
+		t.Errorf("run backup: %d", c)
+	}
+	if c := f.do("POST", "/api/mailer/run", map[string]string{"job": ""}, nil, true); c != 400 {
+		t.Errorf("run without a job: %d", c)
+	}
+	// The mailer does not know the job: its own words, as 404.
+	req, _ := http.NewRequest("POST", f.srv.URL+"/api/mailer/run", strings.NewReader(`{"job":"nope"}`))
+	req.Header.Set("X-Moread", "1")
+	req.Header.Set("Content-Type", "application/json")
+	resp, err := f.client.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var e struct{ Error string }
+	json.NewDecoder(resp.Body).Decode(&e)
+	resp.Body.Close()
+	if resp.StatusCode != 404 || !strings.Contains(e.Error, "no such job") {
+		t.Errorf("unknown job: %d %q", resp.StatusCode, e.Error)
+	}
+	if got := m.done(); len(got) != 2 || got[0] != "run backup" || got[1] != "run nope" {
+		t.Errorf("mailer was asked: %v", got)
 	}
 }
