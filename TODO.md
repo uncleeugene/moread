@@ -70,12 +70,19 @@ Squish area, as with any Squish editor), slower on very large areas.
 - **momail: regenerate the OpenAPI client** (`openapi/`): `openapi.yaml`
   has the `toss` action, `/api/stream` and the tosser's status, the
   generated client does not.
+- **momail: create the log file's folder.** momail opens its log file
+  without creating the folder, so a fresh data folder needs `logs` made
+  by hand (motoss/docker/README.md says so). motoss and moread create
+  theirs.
 - **momail releases are built by hand** while GitHub Actions is locked by a
   billing issue on the account; the release workflow fails on every tag
   until it is sorted out in GitHub's settings.
 
 ## On the test node
 
+- Replace supervisord with two containers: motoss/docker/ has the compose
+  file (momail with motoss, and moread) and a node.yaml with the
+  containers' paths.
 - Switch `~/fido` to one `node.yaml`:
   `motoss node-config --mailer ~/fido/momail/config.yaml --tosser
   ~/fido/motoss/motoss.yaml -o ~/.config/ftn/node.yaml`, then add
