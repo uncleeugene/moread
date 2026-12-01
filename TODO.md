@@ -99,8 +99,8 @@ Released in momail 0.6.0-alpha and moread 0.5.0; documented in motoss's
 - **Started from anywhere:** the API (`run` with `job`), moread's Mailer
   dialog (Run buttons, a toast when it ends), and semaphores, tasks and
   triggers (`run: NAME`; `toss: true` = `run: toss`).
-- **momail's dashboard** has a Jobs panel too (momail#15, not released
-  yet): state, last run, output, Run buttons. The same PR lets the warning
+- **momail's dashboard** has a Jobs panel too (momail#15, released in
+  0.6.1-alpha): state, last run, output, Run buttons. The same PR lets the warning
   banners be closed for the page's lifetime.
 - **Actions** the other way round: a semaphore, task or trigger can do what
   the API does with `action:` (`call`, `poll ADDRESS [flavor]`, `scan`,
