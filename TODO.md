@@ -74,6 +74,15 @@ Squish area, as with any Squish editor), slower on very large areas.
 - **momail: regenerate the OpenAPI client** (`openapi/`): `openapi.yaml`
   has the `toss` and `run` actions, `/api/stream`, the tosser's and the
   jobs' status; the generated client has none of them.
+- **momail: how long the session history is kept.** `sessions.jsonl`
+  keeps 90 days (`HistoryKeepDays`), fixed. The old `session.log` kept
+  everything until it rotated, so a look further back than 90 days in
+  `analyze_logs.py` is no longer possible. A setting, if that is wanted.
+- **The node, on upgrading to momail 0.6.2-alpha:** `session_log` is
+  already gone from `~/fido/momail/config.yaml` (the old file is kept as
+  `config.yaml.bak`). Whatever runs `analyze_logs.py` (the "Mailer
+  statistics" posts?) must be given `sessions.jsonl`: `session.log` gets
+  no new sessions. The old `session.log` can then be deleted.
 - **Releases are built by hand** (momail's and moread's zips) while GitHub
   Actions is locked by a billing issue on the account; the release
   workflow fails on every tag until it is sorted out in GitHub's settings.
