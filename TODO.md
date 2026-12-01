@@ -78,22 +78,6 @@ Squish area, as with any Squish editor), slower on very large areas.
   billing issue on the account; the release workflow fails on every tag
   until it is sorted out in GitHub's settings.
 
-## On the test node
-
-- Replace supervisord with two containers: motoss/docker/ has the compose
-  file (momail with motoss, and moread) and a node.yaml with the
-  containers' paths.
-- Switch `~/fido` to one `node.yaml`:
-  `motoss node-config --mailer ~/fido/momail/config.yaml --tosser
-  ~/fido/motoss/motoss.yaml -o ~/.config/ftn/node.yaml`, then add
-  `tosser: {after_session: true}` to the mailer section.
-- The station's name and location are spelled differently in momail
-  ("Momail test station", "Almaty, Kazakhstan") and motoss ("MoMail test
-  station", "Almaty,Kazakhstan"): align them.
-- momail and motoss both use `~/fido/inbound/temp` as `temp_inbound`, for
-  different things (files being received; bundles being unpacked): give
-  them separate folders.
-
 ## Done
 
 ### Node suite: momail + motoss + moread
