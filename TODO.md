@@ -16,9 +16,11 @@ What passes between them, and where it stands:
 |---|---|---|
 | motoss → moread | new mail | Solved: moread watches the shared SQLite base. |
 | motoss → momail | new packets to send | Solved: momail watches the outbound. |
-| momail → motoss | packets arrived, toss now | Triggers run a shell command after a session. |
-| moread → motoss | scan what I wrote | Semaphore. |
-| all → you | what happened, did it work | Missing: tossing is fire-and-forget. |
+| momail → motoss | packets arrived, toss now | Done: momail's tosser job, after sessions that brought files. |
+| moread → motoss | scan what I wrote | Done: moread asks momail's API (semaphore without it). |
+| all → you | what happened, did it work | Done: momail's /api/stream; moread's status bar and Mailer dialog. |
+
+Steps 1–3 below are done (motoss `--json`, momail PR #9, moread `mailer`).
 
 The gap is feedback and control, not speed. momail is the hub: the one
 daemon that always runs, with a token-protected HTTP API, a live status

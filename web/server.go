@@ -10,10 +10,12 @@ import (
 	"net/http"
 	"os/exec"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/uncleeugene/moread/compose"
 	"github.com/uncleeugene/moread/config"
+	"github.com/uncleeugene/moread/mailer"
 	"github.com/uncleeugene/moread/search"
 	"github.com/uncleeugene/moread/store"
 )
@@ -31,6 +33,10 @@ type Server struct {
 	version string
 	scans   chan struct{}
 	events  hub
+	// mailer is the node's momail, nil when moread works without one;
+	// mailerUp tells whether its event stream is connected.
+	mailer   *mailer.Client
+	mailerUp atomic.Bool
 	// flagEvery and baseEvery are how often the new-mail flag and the
 	// message base are looked at.
 	flagEvery, baseEvery time.Duration
@@ -48,6 +54,9 @@ func New(cfg *config.Config, st *store.Store, idx search.Searcher, tpl compose.T
 		scans:     make(chan struct{}, 1),
 		flagEvery: 5 * time.Second,
 		baseEvery: 2 * time.Second,
+	}
+	if cfg.Mailer.URL != "" {
+		s.mailer = mailer.New(cfg.Mailer.URL, cfg.Mailer.Token)
 	}
 	if len(cfg.ScanCommand) > 0 {
 		go s.scanLoop()
@@ -78,6 +87,8 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("GET /api/search", s.handleSearch)
 	api.HandleFunc("POST /api/poke", s.handlePoke)
 	api.HandleFunc("GET /api/events", s.handleEvents)
+	api.HandleFunc("GET /api/mailer", s.handleMailer)
+	api.HandleFunc("POST /api/mailer/call", s.handleMailerCall)
 
 	mux := http.NewServeMux()
 	mux.HandleFunc("POST /api/login", func(w http.ResponseWriter, r *http.Request) {

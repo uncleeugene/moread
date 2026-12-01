@@ -110,7 +110,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"nodelist":  s.st.HasNodelist(),
 		"scan":      len(s.cfg.ScanCommand) > 0,
 		"search":    s.idx != nil && s.idx.Available(),
-		"poke":      s.cfg.Flags.Poke != "",
+		"poke":      s.cfg.Flags.Poke != "" || s.mailer != nil,
+		"mailer":    s.mailer != nil,
 		// The page offers "Change password" unless it is in moread.yaml.
 		"password_in_config": s.cfg.PasswordHash != "",
 	})
@@ -735,8 +736,8 @@ func (s *Server) save(w http.ResponseWriter, req saveRequest, old *msgbase.Messa
 	}
 	s.requestScan()
 	if s.cfg.Flags.PokeOnSave {
-		if err := s.poke("save"); err != nil {
-			log.Printf("poke after save: %v", err)
+		if _, err := s.requestToss("save"); err != nil {
+			log.Printf("toss after save: %v", err)
 		}
 	}
 	writeJSON(w, map[string]any{"id": m.ID, "area_id": area.ID})

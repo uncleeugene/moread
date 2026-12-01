@@ -1157,7 +1157,7 @@ document.addEventListener('keydown', (e) => {
         case 'f': case 'F': run(() => openCompose('forward')); break;
         case 'e': case 'Insert': run(() => openCompose('new')); break;
         case 'E': run(() => openCompose('edit')); break;
-        case 'm': case 'M': run(toggleMark); break;
+        case 'm': run(toggleMark); break;
         case 'u': case 'U': run(markUnread); break;
         case 'C': run(catchUp); break;
         case 'c': if (state.msg && state.msg.replies.length) gotoMessage(state.msg.replies[0]); break;
@@ -1165,6 +1165,7 @@ document.addEventListener('keydown', (e) => {
         case 'v': case 'V': toggleKludges(); break;
         case 'Escape': if (state.search) exitSearch(); else handled = false; break;
         case 'S': run(poke); break;
+        case 'M': run(openMailer); break;
         case 't': case 'T': setThreads(!state.threaded); toast(state.threaded ? 'Threads' : 'Flat list'); break;
         case 'x': case 'X':
             if (threadsOn() && state.sel >= 0) toggleThread(state.tree[state.sel].rootId);
@@ -1332,6 +1333,7 @@ async function start() {
     start.timer = setInterval(() => run(refresh), 60000);
     $('#btn-poke').hidden = !state.me.poke;
     $('#btn-password').hidden = state.me.password_in_config;
+    if (state.me.mailer) run(loadMailerStatus);
     startEvents();
 }
 
@@ -1339,9 +1341,198 @@ async function start() {
 
 async function poke() {
     if (!state.me.poke) { toast('No poke flag is set up (flags.poke in moread.yaml).'); return; }
-    await api('/api/poke', { method: 'POST' });
-    toast('Asked the tosser to run.');
+    const r = await api('/api/poke', { method: 'POST' });
+    toast(r.via === 'mailer' ? 'Asked the mailer to toss.' : 'Asked the tosser to run.');
 }
+
+// ---- The mailer (momail) ----------------------------------------------------------
+
+const mailer = { up: null, text: '', calls: new Set(), timer: 0 };
+
+function fmtTime(iso) {
+    const d = new Date(iso);
+    return isNaN(d) ? '' : `${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+// tossSummary puts a toss's result in a few words.
+function tossSummary(run) {
+    if (!run.ok) return `failed: ${run.error || 'see the mailer log'}`;
+    const s = run.summary;
+    if (!s) return 'done';
+    const parts = [];
+    if (s.stored) {
+        const areas = Object.keys(s.areas || {});
+        parts.push(`${s.stored} new${areas.length ? ' in ' + (areas.length > 2 ? `${areas.length} areas` : areas.join(', ')) : ''}`);
+    }
+    if (s.exported) parts.push(`${s.exported} sent`);
+    if (s.problems && s.problems.length) parts.push(`${s.problems.length} problem${s.problems.length === 1 ? '' : 's'}`);
+    return parts.length ? parts.join(', ') : 'nothing new';
+}
+
+function setMailerStatus(kind, text) {
+    const b = $('#st-mailer');
+    b.hidden = false;
+    b.classList.remove('up', 'busy', 'down');
+    if (kind) b.classList.add(kind);
+    mailer.text = text;
+    $('#st-mailer-text').textContent = text;
+}
+
+function onMailerEvent(ev) {
+    const d = ev.data || {};
+    switch (ev.type) {
+        case 'connection':
+            mailer.up = d.up;
+            if (d.up) run(loadMailerStatus);
+            else setMailerStatus('down', 'mailer offline');
+            break;
+        case 'toss_started':
+            setMailerStatus('busy', 'Tossing…');
+            break;
+        case 'toss_finished':
+            setMailerStatus('up', `Toss ${fmtTime(d.finished)}: ${tossSummary(d)}`);
+            if (!d.ok) toast(`Toss failed: ${d.error || 'see the mailer log'}`, true);
+            else if (d.summary && (d.summary.stored || d.summary.exported)) toast(`Tossed: ${tossSummary(d)}`);
+            break;
+        case 'session_started':
+            setMailerStatus('busy', d.direction === 'OUT' ? `Calling ${d.remote}…` : `Session with ${d.remote}…`);
+            break;
+        case 'session_ended': {
+            const ok = !d.error && d.state !== 'Error' && d.state !== 'Busy';
+            const what = ok
+                ? `${d.remote}: ${d.files_received || 0} received, ${d.files_sent || 0} sent`
+                : `${d.remote}: ${d.error || d.state}`;
+            setMailerStatus(ok ? 'up' : 'down', what);
+            if (mailer.calls.has(d.remote)) {
+                mailer.calls.delete(d.remote);
+                toast(ok ? `Session with ${what}` : `Call to ${what}`, !ok);
+            }
+            break;
+        }
+    }
+    if ($('#mailer-dialog').open) run(loadMailerDialog);
+}
+
+// loadMailerStatus sets the status bar from the mailer's state.
+async function loadMailerStatus() {
+    const m = await api('/api/mailer');
+    if (!m.configured) return;
+    if (!m.connected) { setMailerStatus('down', 'mailer offline'); return; }
+    const t = m.tosser || {};
+    if (t.running) setMailerStatus('busy', 'Tossing…');
+    else if (m.sessions && m.sessions.length) setMailerStatus('busy', `Session with ${m.sessions[0].remote}…`);
+    else if (t.last && t.last.finished) setMailerStatus(t.last.ok ? 'up' : 'down', `Toss ${fmtTime(t.last.finished)}: ${tossSummary(t.last)}`);
+    else setMailerStatus('up', 'mailer');
+}
+
+function cells(row, ...items) {
+    for (const it of items) {
+        const td = typeof it === 'string' ? el('td', null, it) : it;
+        row.append(td);
+    }
+    return row;
+}
+
+async function loadMailerDialog() {
+    const m = await api('/api/mailer');
+    $('#md-error').textContent = m.connected ? '' : (m.error || 'The mailer cannot be reached.');
+    $('#md-node').textContent = m.connected ? `${m.address} · momail ${m.version}${m.muted ? ' · muted' : ''}` : '';
+    $('#md-toss').disabled = !m.connected;
+
+    const t = m.tosser || {};
+    const tb = $('#md-tosser');
+    tb.replaceChildren();
+    if (!t.configured) tb.append(el('p', 'muted', 'No tosser is set up in the mailer (tosser in its config).'));
+    else {
+        const p = el('p');
+        if (t.running) p.textContent = `Running since ${fmtTime(t.running.started)} (${t.running.reason})${t.pending ? '; another run is asked for' : ''}.`;
+        else if (t.last) p.textContent = `Last run ${fmtTime(t.last.finished)} (${t.last.reason}): ${tossSummary(t.last)}.`;
+        else p.textContent = 'Not run yet.';
+        tb.append(p);
+        const s = t.last && t.last.summary;
+        if (!t.running && s && ((s.areas && Object.keys(s.areas).length) || (s.problems && s.problems.length))) {
+            const table = el('table');
+            for (const [area, n] of Object.entries(s.areas || {})) table.append(cells(el('tr'), el('td', 'addr', area), `${n} new`));
+            for (const pr of s.problems || []) table.append(cells(el('tr'), el('td', 'addr', '!'), pr));
+            tb.append(table);
+        }
+    }
+
+    const sb = $('#md-sessions');
+    sb.replaceChildren();
+    if (!m.sessions || !m.sessions.length) sb.append(el('p', 'muted', 'None now.'));
+    else {
+        const table = el('table');
+        for (const x of m.sessions) {
+            const info = el('td');
+            info.append(document.createTextNode(`${x.direction === 'OUT' ? 'calling' : 'called by'} · ${x.state}${x.current_file ? ' · ' + x.current_file : ''}`));
+            if (x.file_size) {
+                const bar = el('div', 'bar');
+                const fill = el('span');
+                fill.style.width = `${Math.min(100, Math.round((x.file_pos / x.file_size) * 100))}%`;
+                bar.append(fill);
+                info.append(bar);
+            }
+            table.append(cells(el('tr'), el('td', 'addr', x.remote), info, `${x.files_received} in, ${x.files_sent} out`));
+        }
+        sb.append(table);
+    }
+
+    const qb = $('#md-queue');
+    qb.replaceChildren();
+    if (!m.queue || !m.queue.length) qb.append(el('p', 'muted', 'Nothing.'));
+    else {
+        const table = el('table');
+        for (const q of m.queue) {
+            const kb = Math.ceil(((q.netmail_size || 0) + (q.echomail_size || 0)) / 1024);
+            table.append(cells(el('tr'), el('td', 'addr', q.address), `${q.flavor}${q.is_suspended ? ', suspended' : ''}`, `${q.files} file${q.files === 1 ? '' : 's'}, ${kb} KB`));
+        }
+        qb.append(table);
+    }
+
+    const lb = $('#md-links');
+    lb.replaceChildren();
+    if (!m.links || !m.links.length) lb.append(el('p', 'muted', 'No links in the mailer\'s config.'));
+    else {
+        const table = el('table');
+        for (const l of m.links) {
+            const st = l.stats || {};
+            let res = 'no sessions yet';
+            if (l.active) res = 'in a session now';
+            else if (st.failed_in_a_row && st.last_failure) res = `failing since ${new Date(st.last_failure).toLocaleString()}${st.last_error ? ': ' + st.last_error : ''}`;
+            else if (st.last_success) res = `last session ${new Date(st.last_success).toLocaleString()}`;
+            const act = el('td', 'act');
+            const b = el('button', 'btn', 'Call');
+            b.type = 'button';
+            b.disabled = !m.connected || l.active;
+            b.addEventListener('click', () => run(async () => {
+                await api('/api/mailer/call', { method: 'POST', body: { address: l.address } });
+                mailer.calls.add(l.address);
+                toast(`Calling ${l.address}…`);
+                loadMailerDialog();
+            }));
+            act.append(b);
+            table.append(cells(el('tr'), el('td', 'addr', l.address), res, act));
+        }
+        lb.append(table);
+    }
+}
+
+async function openMailer() {
+    if (!state.me.mailer) { toast('moread works without a mailer (mailer in moread.yaml).'); return; }
+    await loadMailerDialog();
+    $('#mailer-dialog').showModal();
+    // Transfers move on: look again while the dialog is open.
+    clearInterval(mailer.timer);
+    mailer.timer = setInterval(() => {
+        if (!$('#mailer-dialog').open) { clearInterval(mailer.timer); return; }
+        loadMailerDialog().catch(() => {});
+    }, 2000);
+}
+
+$('#st-mailer').addEventListener('click', () => run(openMailer));
+$('#md-close').addEventListener('click', () => $('#mailer-dialog').close());
+$('#md-toss').addEventListener('click', () => run(async () => { await poke(); loadMailerDialog(); }));
 $('#btn-poke').addEventListener('click', () => { run(poke); $('#btn-poke').blur(); });
 
 const totalUnread = () => state.areas.reduce((n, a) => n + a.unread, 0);
@@ -1360,6 +1551,7 @@ function startEvents() {
     if (typeof EventSource === 'undefined') return;
     const es = new EventSource('/api/events');
     es.addEventListener('mail', () => run(onNewMail));
+    es.addEventListener('mailer', (e) => { try { onMailerEvent(JSON.parse(e.data)); } catch (err) { /* ignore */ } });
     es.onerror = () => {
         // Logged out (or the server is gone): the browser would retry for
         // ever. The page's own refresh notices a lost login.

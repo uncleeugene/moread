@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/uncleeugene/moread/mailer"
 	"github.com/uncleeugene/moread/store"
 )
 
@@ -44,23 +45,60 @@ func (s *Server) poke(reason string) error {
 	return nil
 }
 
-func (s *Server) handlePoke(w http.ResponseWriter, r *http.Request) {
-	if err := s.poke("request"); err != nil {
-		if errors.Is(err, errNoPoke) {
-			httpError(w, http.StatusNotFound, err.Error())
-			return
+// requestToss asks for the tosser to run: through the mailer's API when
+// moread works with one, else (or if the mailer cannot be reached) with the
+// poke flag. via says which way it went.
+func (s *Server) requestToss(reason string) (via string, err error) {
+	if s.mailer != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		err = s.mailer.Toss(ctx)
+		cancel()
+		if err == nil {
+			log.Printf("asked the mailer to toss (%s)", reason)
+			return "mailer", nil
 		}
-		s.fail(w, err)
-		return
+		if cause := errors.Unwrap(err); cause != nil {
+			log.Printf("asking the mailer to toss (%s): %v (%v)", reason, err, cause)
+		} else {
+			log.Printf("asking the mailer to toss (%s): %v", reason, err)
+		}
+		if s.cfg.Flags.Poke == "" {
+			return "", err
+		}
 	}
-	writeJSON(w, map[string]bool{"ok": true})
+	if perr := s.poke(reason); perr != nil {
+		if err != nil { // the mailer's error says more
+			return "", err
+		}
+		return "", perr
+	}
+	return "flag", nil
 }
 
-// handleLogout pokes the tosser, so what you wrote goes out, and logs out.
+func (s *Server) handlePoke(w http.ResponseWriter, r *http.Request) {
+	via, err := s.requestToss("request")
+	if err != nil {
+		var me *mailer.Error
+		switch {
+		case errors.Is(err, errNoPoke):
+			httpError(w, http.StatusNotFound, err.Error())
+		case errors.As(err, &me) && me.Code == 0:
+			httpError(w, http.StatusBadGateway, me.Message)
+		case errors.As(err, &me):
+			httpError(w, http.StatusBadGateway, "the mailer: "+me.Message)
+		default:
+			httpError(w, http.StatusBadGateway, err.Error())
+		}
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "via": via})
+}
+
+// handleLogout asks for a toss, so what you wrote goes out, and logs out.
 func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
-	if s.cfg.Flags.Poke != "" {
-		if err := s.poke("logout"); err != nil {
-			log.Printf("poke on logout: %v", err)
+	if s.mailer != nil || s.cfg.Flags.Poke != "" {
+		if _, err := s.requestToss("logout"); err != nil {
+			log.Printf("toss on logout: %v", err)
 		}
 	}
 	s.auth.handleLogout(w, r)
@@ -71,21 +109,28 @@ func (s *Server) handleLogout(w http.ResponseWriter, r *http.Request) {
 // hub passes events to the pages that listen (Server-Sent Events).
 type hub struct {
 	mu   sync.Mutex
-	subs map[chan string]struct{}
+	subs map[chan pageEvent]struct{}
 }
 
-func (h *hub) subscribe() chan string {
-	ch := make(chan string, 4)
+// pageEvent is an event for the pages: its name, and its data as JSON
+// (nil: none).
+type pageEvent struct {
+	name string
+	data []byte
+}
+
+func (h *hub) subscribe() chan pageEvent {
+	ch := make(chan pageEvent, 16)
 	h.mu.Lock()
 	if h.subs == nil {
-		h.subs = map[chan string]struct{}{}
+		h.subs = map[chan pageEvent]struct{}{}
 	}
 	h.subs[ch] = struct{}{}
 	h.mu.Unlock()
 	return ch
 }
 
-func (h *hub) unsubscribe(ch chan string) {
+func (h *hub) unsubscribe(ch chan pageEvent) {
 	h.mu.Lock()
 	delete(h.subs, ch)
 	h.mu.Unlock()
@@ -93,12 +138,15 @@ func (h *hub) unsubscribe(ch chan string) {
 
 // publish sends an event to every listener; a listener that is behind
 // misses it rather than holding up the rest.
-func (h *hub) publish(event string) {
+func (h *hub) publish(event string) { h.publishData(event, nil) }
+
+// publishData sends an event with data (JSON).
+func (h *hub) publishData(event string, data []byte) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	for ch := range h.subs {
 		select {
-		case ch <- event:
+		case ch <- pageEvent{event, data}:
 		default:
 		}
 	}
@@ -127,7 +175,11 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 		case <-r.Context().Done():
 			return
 		case ev := <-ch:
-			fmt.Fprintf(w, "event: %s\ndata: {}\n\n", ev)
+			data := ev.data
+			if data == nil {
+				data = []byte("{}")
+			}
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", ev.name, data)
 		case <-beat.C:
 			// Keeps proxies from closing a quiet connection.
 			fmt.Fprint(w, ": beat\n\n")
@@ -145,6 +197,9 @@ func (s *Server) handleEvents(w http.ResponseWriter, r *http.Request) {
 func (s *Server) Run(ctx context.Context) {
 	if s.cfg.Flags.NewMail != "" {
 		go s.watchFlag(ctx)
+	}
+	if s.mailer != nil {
+		go s.followMailer(ctx)
 	}
 	s.watchBase(ctx)
 }

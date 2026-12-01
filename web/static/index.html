@@ -180,6 +180,7 @@
   <footer class="statusbar">
     <span id="st-left"></span>
     <span class="spacer"></span>
+    <button id="st-mailer" class="st-mailer" title="The mailer (Shift+M)" hidden><span class="dot"></span><span id="st-mailer-text"></span></button>
     <span id="st-right" class="muted"></span>
   </footer>
 </div>
@@ -190,6 +191,20 @@
   <input id="picker-filter" type="search" placeholder="Type to filter areas" autocomplete="off" spellcheck="false">
   <div id="picker-list" class="picker-list" role="listbox"></div>
   <p class="muted picker-hint"><kbd>↑</kbd> <kbd>↓</kbd> choose · <kbd>Enter</kbd> open · <kbd>Esc</kbd> cancel</p>
+</dialog>
+
+<dialog id="mailer-dialog" class="help mailer-dialog">
+  <div class="mailer-head">
+    <h2>Mailer <span id="md-node" class="muted"></span></h2>
+    <div class="spacer"></div>
+    <button type="button" id="md-toss" class="btn primary">⇅ Toss now</button>
+    <button type="button" id="md-close" class="btn">Close</button>
+  </div>
+  <p id="md-error" class="error"></p>
+  <section><h3>Tosser</h3><div id="md-tosser"></div></section>
+  <section><h3>Sessions</h3><div id="md-sessions"></div></section>
+  <section><h3>Waiting to go out</h3><div id="md-queue"></div></section>
+  <section><h3>Links</h3><div id="md-links"></div></section>
 </dialog>
 
 <dialog id="password-dialog" class="help">
@@ -233,6 +248,7 @@
     <div><kbd>Shift+C</kbd></div><div>mark the whole area read (catch up)</div>
     <div><kbd>V</kbd></div><div>show / hide kludges and SEEN-BY</div>
     <div><kbd>Shift+S</kbd></div><div>ask the tosser to run now (it also runs when you log out)</div>
+    <div><kbd>Shift+M</kbd></div><div>the mailer: sessions, the tosser, call a link</div>
     <div><kbd>T</kbd></div><div>threads: replies under the message they answer</div>
     <div><kbd>X</kbd></div><div>collapse / expand the thread (or click ▾ ▸)</div>
     <div><kbd>L</kbd></div><div>layout: auto, rows (list above the message), columns</div>

@@ -72,6 +72,10 @@ type Config struct {
 	// Flags are semaphore files shared with whatever runs the tosser.
 	Flags Flags `yaml:"flags"`
 
+	// Mailer is the node's momail, if moread should work with it: ask it
+	// to toss and to call, and show what it does. Optional.
+	Mailer Mailer `yaml:"mailer"`
+
 	// ScanCommand is run after a message is saved, for instance
 	// ["motoss", "-c", "/etc/ftn/motoss.yaml", "scan"], so that it goes out
 	// at once. Optional.
@@ -84,6 +88,15 @@ type Config struct {
 	// MainAddr is Address parsed (or the base's system address).
 	MainAddr ftn.Addr `yaml:"-"`
 	Path     string   `yaml:"-"`
+}
+
+// Mailer is momail's API.
+type Mailer struct {
+	// URL is where momail's API is (api_port in its config), e.g.
+	// http://momail:8080 in Docker.
+	URL string `yaml:"url"`
+	// Token is momail's api_token.
+	Token string `yaml:"token"`
 }
 
 // Flags are the semaphore files moread creates and watches.

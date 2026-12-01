@@ -56,7 +56,17 @@ with motoss. When motoss stores mail, moread notices within a couple of
 seconds, makes it searchable and tells every open page, which refreshes
 and says how many messages came.
 
-**Asking for a toss.** moread creates a semaphore file, the **poke flag**
+**Working with momail.** With `mailer` set in `moread.yaml` (momail's
+API address and token), moread works with the node's mailer directly:
+**⇅ Toss**, logging out and (if you like) saving ask momail to run the
+tosser; the status bar shows what the mailer does ("Tossing…", "Calling
+2:5083/444…", "Toss 15:28: 5 new, 1 sent"), with a message when a toss or
+a call you started ends; and the **Mailer** dialog (Shift+M) shows the
+tosser's last run, sessions in progress, mail waiting to go out and your
+links, with a **Call** button each. This needs a momail that runs the
+tosser as a job (its `tosser` section) and has `/api/stream`.
+
+**Asking for a toss without momail's API.** moread creates a semaphore file, the **poke flag**
 (`flags.poke` in `moread.yaml`), when you log out, when you press
 **⇅ Toss** (Shift+S), and, if you like, after every message you save.
 Whatever runs motoss removes it and runs `motoss scan`:
