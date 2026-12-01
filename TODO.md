@@ -105,8 +105,8 @@ Squish area, as with any Squish editor), slower on very large areas.
   (names to settle) for files, each with its own report line and its own
   `--json` step. Decide whether `purge` alone keeps doing both for
   existing schedules, or warns once and does messages only. Update the
-  docs and examples that schedule `purge` (node.reference.yaml's task,
-  momail's config.yaml.dist).
+  docs that mention it (node.reference.yaml's nightly task and its
+  `purge_days` notes, motoss's README).
 - **Releases are built by hand** (momail's and moread's zips) while GitHub
   Actions is locked by a billing issue on the account; the release
   workflow fails on every tag until it is sorted out in GitHub's settings.
