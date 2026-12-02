@@ -1,8 +1,8 @@
 # moread configuration example
 # ============================
 # A node that runs moread with momail and motoss can keep one file for all
-# three instead, node.yaml (see the README, and node.example.yaml in
-# motoss): these settings then go in its
+# three instead, node.yaml (see the README, and the examples in
+# github.com/uncleeugene/monode): these settings then go in its
 # reader section, and most are not needed there. Without -c, moread looks
 # for $MOREAD_CONFIG, $FTN_CONFIG, ./moread.yaml, ~/.config/ftn/node.yaml
 # and /etc/ftn/node.yaml.

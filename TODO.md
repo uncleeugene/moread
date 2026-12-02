@@ -100,13 +100,13 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   and end only; moread's Mailer dialog polls `/api/mailer` every 2 seconds
   for the file being moved. A progress event from momail would replace the
   polling.
-- **Test `node.example.yaml` and `node.reference.yaml` in momail and
-  moread too.** Only motoss's tests load them (both, and motoss's
-  `docker/config/node.yaml`, were checked by hand against momail
-  0.6.0-alpha). moread could load them from the motoss
-  module it depends on, once it depends on a motoss release that has the
-  files (it still requires motoss v0.3.1); momail does not depend on
-  motoss.
+- **monode's tests load the examples and the reference with motoss only.**
+  momail's module path (`uncleeugene.kz/momail`) does not resolve outside
+  this machine (the domain has no go-get page), so monode cannot import
+  momail's config package; moread's could be added. Checked by hand:
+  momail 0.6.2-alpha loads both examples and the reference (2026-12-02).
+  Either serve the go-get meta tag on uncleeugene.kz or move momail to
+  `github.com/uncleeugene/momail`.
 - **momail: regenerate the OpenAPI client** (`openapi/`): `openapi.yaml`
   has the `toss` and `run` actions, `/api/stream`, the tosser's and the
   jobs' status; the generated client has none of them.
@@ -120,7 +120,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   statistics" posts?) must be given `sessions.jsonl`: `session.log` gets
   no new sessions. The old `session.log` can then be deleted.
 - **motoss: the first search index build is silent and blocks a toss.**
-  With `search_index: true` (on in `node.example.yaml` and `docker/`), the
+  With `search_index: true` (on in monode's examples), the
   first run on an unindexed base indexes every message in one go, inside
   the toss and holding the base lock, and logs nothing: on an 840 MB base
   it sat for minutes after "configuration: ..." (2026-12-02). momail's
@@ -141,8 +141,8 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   (names to settle) for files, each with its own report line and its own
   `--json` step. Decide whether `purge` alone keeps doing both for
   existing schedules, or warns once and does messages only. Update the
-  docs that mention it (node.reference.yaml's nightly task and its
-  `purge_days` notes, motoss's README).
+  docs that mention it (monode's `node.reference.yaml` and examples, which
+  schedule `motoss purge` nightly, and motoss's README).
 - **Releases are built by hand** (momail's and moread's zips) while GitHub
   Actions is locked by a billing issue on the account; the release
   workflow fails on every tag until it is sorted out in GitHub's settings.
@@ -151,6 +151,17 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   configs otherwise get made-up hosts and passwords.
 
 ## Done
+
+### monode: the Docker setup in its own project
+
+github.com/uncleeugene/monode: the compose file and `momail.Dockerfile`
+(moved from motoss's `docker/`), `node.reference.yaml` (moved from
+motoss), and new `examples/node.yaml` (uplink, downlink, point) and
+`examples/point.yaml` (one boss, polled hourly with `action: "poll ..."`,
+routes through it, `autocreate`), with made-up addresses and passwords.
+`config/` holds the real `node.yaml` and is ignored by git. Its tests load
+the examples and the reference with motoss and check the reference names
+every motoss setting. motoss, momail and moread link there.
 
 ### momail's logs (0.6.2-alpha)
 
@@ -165,8 +176,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 ### Jobs: the API and the semaphores meet
 
 Released in momail 0.6.0-alpha (the dashboard's panel in 0.6.1-alpha) and
-moread 0.5.0; documented in motoss's `node.reference.yaml` and used by its
-`docker/` setup, which builds momail 0.6.1-alpha and moread 0.5.0.
+moread 0.5.0; documented in `node.reference.yaml` (now in monode).
 
 - **Named jobs** (momail `jobs:`): commands momail runs the way it runs the
   tosser (one at a time, requests during a run fold into one more,
@@ -202,7 +212,7 @@ Released in motoss 0.4.0, momail 0.5.0-alpha and moread 0.4.0.
   (status bar, Mailer dialog). New mail needs nothing: moread watches the
   shared SQLite base (`PRAGMA data_version`).
 - **One configuration, found without `-c`.** `node.yaml`
-  (motoss `docs/node-config-spec.md`, `node.example.yaml`): `node`,
+  (motoss `docs/node-config-spec.md`; examples in monode): `node`,
   `paths` and `links` shared, a section per program; looked up through
   `$<PROGRAM>_CONFIG`, `$FTN_CONFIG`, the program's own file,
   `~/.config/ftn/node.yaml`, `/etc/ftn/node.yaml`. `motoss node-config`
