@@ -100,13 +100,11 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   and end only; moread's Mailer dialog polls `/api/mailer` every 2 seconds
   for the file being moved. A progress event from momail would replace the
   polling.
-- **monode's tests load the examples and the reference with motoss only.**
-  momail's module path (`uncleeugene.kz/momail`) does not resolve outside
-  this machine (the domain has no go-get page), so monode cannot import
-  momail's config package; moread's could be added. Checked by hand:
-  momail 0.6.2-alpha loads both examples and the reference (2026-12-02).
-  Either serve the go-get meta tag on uncleeugene.kz or move momail to
-  `github.com/uncleeugene/momail`.
+- **momail's module path.** It is `uncleeugene.kz/momail`, but the code
+  is at github.com/uncleeugene/momail and the domain has no go-get page,
+  so other modules can only use it with a `replace` line (monode's tests
+  do). Renaming the module to `github.com/uncleeugene/momail` (go.mod and
+  every import) would make that unnecessary.
 - **momail: regenerate the OpenAPI client** (`openapi/`): `openapi.yaml`
   has the `toss` and `run` actions, `/api/stream`, the tosser's and the
   jobs' status; the generated client has none of them.
