@@ -97,10 +97,9 @@ after each message.
 A node that runs moread with momail and motoss can keep one file for all
 three, `node.yaml` ([the spec](https://github.com/uncleeugene/motoss/blob/main/docs/node-config-spec.md);
 `motoss node-config` writes it from the files you have;
-[node.example.yaml](https://github.com/uncleeugene/motoss/blob/main/node.example.yaml)
-is a complete example, and
-[node.reference.yaml](https://github.com/uncleeugene/motoss/blob/main/node.reference.yaml)
-explains every setting and how the programs work together). moread then needs
+[monode](https://github.com/uncleeugene/monode) has examples for a node and
+a point, `node.reference.yaml`, which explains every setting and how the
+programs work together, and a Docker setup for all three). moread then needs
 almost nothing of its own: it takes the message base, the nodelist index,
 your name, the main address and the poke flag from the shared sections,
 and momail's API address and token from the mailer section. Its own
