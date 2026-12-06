@@ -18,8 +18,8 @@ import (
 
 	"golang.org/x/term"
 
-	"github.com/uncleeugene/moread/charset"
-	"github.com/uncleeugene/moread/compose"
+	"github.com/uncleeugene/ftnkit/charset"
+	"github.com/uncleeugene/ftnkit/compose"
 	"github.com/uncleeugene/moread/config"
 	"github.com/uncleeugene/moread/search"
 	"github.com/uncleeugene/moread/store"
