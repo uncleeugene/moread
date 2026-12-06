@@ -48,13 +48,6 @@ Known limits compared with the SQLite base: no per-message read state that
 other programs see, no atomic writes (a crash mid-write can damage a
 Squish area, as with any Squish editor), slower on very large areas.
 
-## Waiting for a release
-
-- **momail: BinkP over TLS** (merged, PR #20, not released). monode's
-  compose file already publishes 24553 and its README and reference
-  describe `tls_port`, which the released 0.7.0-alpha rejects: release
-  momail (0.8.0-alpha) and bump monode's `MOMAIL_VERSION` together.
-
 ## Someday: momail with modems (EMSI, ZModem, Hydra)
 
 Old-style sessions, for fun: first with telnet nodes over TCP, then a real
@@ -160,7 +153,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 
 ## Done
 
-### momail: BinkP over TLS (merged, not released)
+### momail: BinkP over TLS (momail 0.8.0-alpha; monode builds it)
 
 - binkps: `tls_port` (24553) answers TLS from the first byte, as BinkIT,
   Mystic and NetBBS do (research 2026-12-06: no standard, no agreed
