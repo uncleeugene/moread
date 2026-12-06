@@ -77,10 +77,11 @@ Squish area, as with any Squish editor), slower on very large areas.
 
 ## Done
 
-### The `bbs` section (node configuration 1.1)
+### The `bbs` section (node configuration 1.1, moread 0.6.4)
 
 moread accepts avocado's `bbs` section in `node.yaml` and leaves it alone
-(motoss's spec, 3.4). Not released yet.
+(motoss's spec, 3.4). Released with momail
+0.8.3-alpha, motoss 0.4.2 and moread 0.6.4; monode builds them.
 
 ### The shared packages move to ftnkit
 
