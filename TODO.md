@@ -101,18 +101,42 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   and end only; moread's Mailer dialog polls `/api/mailer` every 2 seconds
   for the file being moved. A progress event from momail would replace the
   polling.
-- **momail: regenerate the OpenAPI client** (`openapi/`): `openapi.yaml`
-  has the `toss` and `run` actions, `/api/stream`, the tosser's and the
-  jobs' status; the generated client has none of them.
+- **momail: the OpenAPI description and client** (`openapi.yaml`,
+  `openapi/`): the client lacks the `toss` and `run` actions,
+  `/api/stream`, the tosser's and the jobs' status; `openapi.yaml` also
+  lacks the sessions' `tls` field. Update the description, then
+  regenerate.
 - **momail: how long the session history is kept.** `sessions.jsonl`
   keeps 90 days (`HistoryKeepDays`), fixed. The old `session.log` kept
   everything until it rotated, so a look further back than 90 days in
   `analyze_logs.py` is no longer possible. A setting, if that is wanted.
-- **The node, on upgrading to momail 0.6.2-alpha:** `session_log` is
-  already gone from `~/fido/momail/config.yaml` (the old file is kept as
-  `config.yaml.bak`). Whatever runs `analyze_logs.py` (the "Mailer
-  statistics" posts?) must be given `sessions.jsonl`: `session.log` gets
-  no new sessions. The old `session.log` can then be deleted.
+- **Try on the node** (rebuilt from monode: momail 0.8.0-alpha, motoss
+  0.4.1, moread 0.6.2). Nothing here was tried outside tests:
+  - **The base upgrade:** the first container to open it adds the two
+    indexes of format 1.1 (a second or two on 840 MB). Then delete a few
+    hundred messages in moread: should take well under a second. If one
+    transaction per message is still slow, add a batch delete to motoss.
+  - **Tor and I2P:** a call to a `.onion` link, being called at your own
+    `.onion` (`data/tor` must be `chmod 700`), the same for I2P. The
+    README's I2P address command assumes i2pd's console page
+    `?page=i2p_tunnels` (unconfirmed).
+  - **TLS:** `tls_port: 24553`, then a call from another TLS mailer
+    (BinkIT, Mystic, NetBBS) and to one (`tls: pinned`). A plain session
+    with a live binkd, to see it ignore `BINKPS:24553` (its source says
+    it does).
+  - **`analyze_logs.py`:** whatever runs it (the "Mailer statistics"
+    posts?) must be given `sessions.jsonl`; `session.log` gets no new
+    sessions since 0.6.2-alpha (and is gone from
+    `~/fido/momail/config.yaml`, kept as `config.yaml.bak`). The old
+    `session.log` can then be deleted.
+- **momail: TLS, smaller things.**
+  - The dashboard does not show or reset what momail learned per link
+    (ports, pins): only `momail-tls.json`. A TLS column in the links
+    table, and a "forget" button.
+  - momail announces `tls_port` as it is: behind a port mapping that
+    changes the number, others learn the wrong port. A
+    `tls_announce_port`, if anyone needs it.
+  - Maybe: refuse plain incoming sessions from links known to do TLS.
 - **motoss: the first search index build is silent and blocks a toss.**
   With `search_index: true` (on in monode's examples), the
   first run on an unindexed base indexes every message in one go, inside
@@ -137,14 +161,10 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   existing schedules, or warns once and does messages only. Update the
   docs that mention it (monode's `node.reference.yaml` and examples, which
   schedule `motoss purge` nightly, and motoss's README).
-- **Deleting on the real base** was slow (missing indexes), fixed in
-  motoss 0.4.1 / moread 0.6.2. Try again on the node after upgrading;
-  if one transaction per message is still slow, add a batch delete to
-  motoss.
 - **Selection in thread view.** `*` selects collapsed threads' messages
   too (they match the filter); Shift ranges cover only what is shown.
   Consider whether that is what one expects.
-- **Releases are built by hand** (momail's and moread's zips) while GitHub
+- **Releases are built by hand** (the zips of all three) while GitHub
   Actions is locked by a billing issue on the account; the release
   workflow fails on every tag until it is sorted out in GitHub's settings.
 - **Live tests that reach the network** post only to 85.talks and send
@@ -170,16 +190,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   re-read when edited (remove a pin to accept a new certificate).
 - TLS shown in the session summary, history and dashboard.
 - Tested between two momails over real sockets, race detector clean.
-- **Not done yet:**
-  - not tried against a live binkd (announcement ignored?) or BinkIT,
-    Mystic, NetBBS over binkps;
-  - the dashboard does not show or reset what was learned per link
-    (only the JSON file);
-  - momail announces `tls_port` as is: behind a port mapping that changes
-    the number, others learn the wrong port (a `tls_announce_port`, if
-    needed);
-  - a later idea: refuse plain incoming sessions from links known to do
-    TLS (not needed for our own calls).
+  Open ends: see "Try on the node" and "momail: TLS, smaller things".
 
 ### Releases: motoss 0.4.1, momail 0.7.0-alpha, moread 0.6.2
 
@@ -200,11 +211,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 - monode: `tor` and `i2pd` containers as compose profiles sharing
   momail's network (SOCKS on 127.0.0.1; hidden service / server tunnel
   forwarding 24554 to momail); README section.
-- **Not tried for real yet:** no Tor or I2P here, and the containers are
-  not built. Check: a call to a .onion link, being called at your
-  .onion, the same for I2P; Tor's `data/tor` must be `chmod 700`; the
-  README's I2P address command assumes i2pd's console page
-  `?page=i2p_tunnels` (unconfirmed).
+- Not tried with real Tor or I2P yet: see "Try on the node".
 
 ### Deleting, selecting, area keys, the Toss button (moread 0.6.0)
 
