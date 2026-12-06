@@ -4,7 +4,7 @@ go 1.25.6
 
 require (
 	github.com/glebarez/go-sqlite v1.21.2
-	github.com/uncleeugene/motoss v0.3.1
+	github.com/uncleeugene/motoss v0.4.1
 	golang.org/x/crypto v0.42.0
 	golang.org/x/term v0.35.0
 	golang.org/x/text v0.29.0
