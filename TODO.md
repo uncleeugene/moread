@@ -103,9 +103,10 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   polling.
 - **momail: the OpenAPI description and client** (`openapi.yaml`,
   `openapi/`): the client lacks the `toss` and `run` actions,
-  `/api/stream`, the tosser's and the jobs' status; `openapi.yaml` also
-  lacks the sessions' `tls` field. Update the description, then
-  regenerate.
+  `/api/stream`, the tosser's and the jobs' status, and TLS (the
+  sessions' and links' `tls`, `forget_tls`; these are in `openapi.yaml`
+  since #21). Update the rest of the description, then regenerate
+  (`openapi-generator` is not installed on the Mac).
 - **momail: how long the session history is kept.** `sessions.jsonl`
   keeps 90 days (`HistoryKeepDays`), fixed. The old `session.log` kept
   everything until it rotated, so a look further back than 90 days in
@@ -130,9 +131,6 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
     `~/fido/momail/config.yaml`, kept as `config.yaml.bak`). The old
     `session.log` can then be deleted.
 - **momail: TLS, smaller things.**
-  - The dashboard does not show or reset what momail learned per link
-    (ports, pins): only `momail-tls.json`. A TLS column in the links
-    table, and a "forget" button.
   - momail announces `tls_port` as it is: behind a port mapping that
     changes the number, others learn the wrong port. A
     `tls_announce_port`, if anyone needs it.
@@ -172,6 +170,19 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   configs otherwise get made-up hosts and passwords.
 
 ## Done
+
+### momail: TLS on the dashboard's Links tab (main, unreleased)
+
+- A TLS column: Learned / Pinned / Verified with the port and the
+  pinned certificate (full fingerprint and dates on hover), or plain,
+  off; an unreadable `momail-tls.json` shows why.
+- **Forget TLS** (confirmed) forgets the announced port and the pin: an
+  auto link is called plain until it announces again, and the next TLS
+  call pins its new certificate. API: `tls` in `/api/links`, the
+  `forget_tls` control action. An unreadable state file is never
+  overwritten.
+- The state file is re-read when its size changes too, and no longer
+  writes zero dates. momail #21.
 
 ### momail: BinkP over TLS (momail 0.8.0-alpha; monode builds it)
 
