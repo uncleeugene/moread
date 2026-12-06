@@ -48,39 +48,12 @@ Known limits compared with the SQLite base: no per-message read state that
 other programs see, no atomic writes (a crash mid-write can damage a
 Squish area, as with any Squish editor), slower on very large areas.
 
-## momail: BinkP over TLS
+## Waiting for a release
 
-Decided (research 2026-12-06): no standard exists, but the mailers that
-do TLS (Synchronet's BinkIT, Mystic, NetBBS since Oct 2026; binkd behind
-stunnel/nginx) use **binkps: TLS from the first byte on its own port,
-usually 24553**, with an ordinary BinkP session inside (passwords and
-CRAM-MD5 unchanged). No nodelist flag or SRV record was ever agreed
-(`IBS`/`IBNS`, `_binkps._tcp` were proposed in 2019-2020); STARTTLS-style
-upgrades were argued against (weaker, leak the M_NUL/M_ADR exchange) and
-Mystic's "Allow StartTLS" has no published wire format.
-
-1. **binkps, compatible with the others.**
-   - Calling: per-link `tls: off | pinned | verified` (as NetBBS):
-     pinned keeps the certificate's SHA-256 from the first successful call
-     and refuses another before any BinkP frame; verified checks system
-     CAs and the host name. `port` per link as now (24553 for binkps).
-   - Answering: an optional TLS listener (`tls_port`, 24553), with
-     certificate and key files, or a self-signed pair momail generates
-     and keeps if none is given. TLS 1.2 or newer.
-   - Docker: publish 24553 in monode when it is on.
-2. **momail's own announcement, for momail-to-momail.** In every plain
-   session momail's M_NUL options say it also answers binkps, e.g.
-   `OPT TLS:24553` (name to settle). A calling momail that sees it
-   remembers it for that link, calls binkps from then on, pins the
-   certificate, and refuses to go back to plain (so stripping the option
-   cannot keep a link plain). Only the very first call is plain. Other
-   mailers ignore the option: **check binkd's source** that an unknown
-   OPT token (with a colon) is ignored and does not end the session, and
-   test against binkd before relying on it.
-3. **No in-session switch to TLS** (STARTTLS): a protocol nobody speaks,
-   tricky timing, and the opening exchange would still go out plain.
-- Show TLS in the dashboard and in sessions.jsonl (per session: tls,
-  version, pinned/verified).
+- **momail: BinkP over TLS** (merged, PR #20, not released). monode's
+  compose file already publishes 24553 and its README and reference
+  describe `tls_port`, which the released 0.7.0-alpha rejects: release
+  momail (0.8.0-alpha) and bump monode's `MOMAIL_VERSION` together.
 
 ## Someday: momail with modems (EMSI, ZModem, Hydra)
 
@@ -186,6 +159,34 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   configs otherwise get made-up hosts and passwords.
 
 ## Done
+
+### momail: BinkP over TLS (merged, not released)
+
+- binkps: `tls_port` (24553) answers TLS from the first byte, as BinkIT,
+  Mystic and NetBBS do (research 2026-12-06: no standard, no agreed
+  nodelist flag or SRV record; STARTTLS-style upgrades argued against);
+  `tls_cert`/`tls_key` or a self-signed pair momail makes next to
+  log_file.
+- Per link `tls`: auto (default), pinned, verified, off; `tls_port` per
+  link, `host` stays the plain address.
+- momail's announcement: `BINKPS:<port>` in every session's OPT line.
+  binkd's OPT parser skips words it does not know, silently (read in its
+  protocol.c). A password-checked session teaches the port; the link is
+  then called over TLS only, pinned on the first TLS call, never plain
+  again (`tls: off` undoes it). Ports and pins in `momail-tls.json`,
+  re-read when edited (remove a pin to accept a new certificate).
+- TLS shown in the session summary, history and dashboard.
+- Tested between two momails over real sockets, race detector clean.
+- **Not done yet:**
+  - not tried against a live binkd (announcement ignored?) or BinkIT,
+    Mystic, NetBBS over binkps;
+  - the dashboard does not show or reset what was learned per link
+    (only the JSON file);
+  - momail announces `tls_port` as is: behind a port mapping that changes
+    the number, others learn the wrong port (a `tls_announce_port`, if
+    needed);
+  - a later idea: refuse plain incoming sessions from links known to do
+    TLS (not needed for our own calls).
 
 ### Releases: motoss 0.4.1, momail 0.7.0-alpha, moread 0.6.2
 
