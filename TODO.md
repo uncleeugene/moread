@@ -48,6 +48,61 @@ Known limits compared with the SQLite base: no per-message read state that
 other programs see, no atomic writes (a crash mid-write can damage a
 Squish area, as with any Squish editor), slower on very large areas.
 
+## momail over Tor and I2P
+
+Decided: worth doing (from monode's `todo.txt`). About one session.
+
+- **Calling out:** dial through a SOCKS5 proxy (Tor's `127.0.0.1:9050`,
+  i2pd's `127.0.0.1:4447`) with `golang.org/x/net/proxy`, in
+  `binkp/client.go` (today one `net.DialTimeout`). Settings: a global
+  `proxy:` per kind (tor, i2p), used by itself for hosts ending in
+  `.onion` and `.i2p`, and a per-link `proxy:` override.
+- **The proxy resolves the name** (SOCKS5 with the host name, never a
+  local DNS lookup): `.onion` cannot be resolved locally, and a lookup
+  would tell the resolver whom we call.
+- **Longer dial timeout** for links through a proxy (Tor circuits take
+  seconds); `dial_timeout` per link or a separate default.
+- **Answering:** nothing in momail. A Tor hidden service (or an i2pd
+  server tunnel) forwards to momail's BinkP port; document it, and add an
+  optional `tor` service to monode's compose file with a volume for its
+  keys.
+- Tor encrypts end to end, so links that use it get encryption without
+  the TLS below.
+
+## momail: BinkP over TLS
+
+Decided (research 2026-12-06): no standard exists, but the mailers that
+do TLS (Synchronet's BinkIT, Mystic, NetBBS since Oct 2026; binkd behind
+stunnel/nginx) use **binkps: TLS from the first byte on its own port,
+usually 24553**, with an ordinary BinkP session inside (passwords and
+CRAM-MD5 unchanged). No nodelist flag or SRV record was ever agreed
+(`IBS`/`IBNS`, `_binkps._tcp` were proposed in 2019-2020); STARTTLS-style
+upgrades were argued against (weaker, leak the M_NUL/M_ADR exchange) and
+Mystic's "Allow StartTLS" has no published wire format.
+
+1. **binkps, compatible with the others.**
+   - Calling: per-link `tls: off | pinned | verified` (as NetBBS):
+     pinned keeps the certificate's SHA-256 from the first successful call
+     and refuses another before any BinkP frame; verified checks system
+     CAs and the host name. `port` per link as now (24553 for binkps).
+   - Answering: an optional TLS listener (`tls_port`, 24553), with
+     certificate and key files, or a self-signed pair momail generates
+     and keeps if none is given. TLS 1.2 or newer.
+   - Docker: publish 24553 in monode when it is on.
+2. **momail's own announcement, for momail-to-momail.** In every plain
+   session momail's M_NUL options say it also answers binkps, e.g.
+   `OPT TLS:24553` (name to settle). A calling momail that sees it
+   remembers it for that link, calls binkps from then on, pins the
+   certificate, and refuses to go back to plain (so stripping the option
+   cannot keep a link plain). Only the very first call is plain. Other
+   mailers ignore the option: **check binkd's source** that an unknown
+   OPT token (with a colon) is ignored and does not end the session, and
+   test against binkd before relying on it.
+3. **No in-session switch to TLS** (STARTTLS): a protocol nobody speaks,
+   tricky timing, and the opening exchange would still go out plain.
+- Show TLS in the dashboard and in sessions.jsonl (per session: tls,
+  version, pinned/verified).
+
 ## Someday: momail with modems (EMSI, ZModem, Hydra)
 
 Old-style sessions, for fun: first with telnet nodes over TCP, then a real
