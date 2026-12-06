@@ -111,7 +111,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   keeps 90 days (`HistoryKeepDays`), fixed. The old `session.log` kept
   everything until it rotated, so a look further back than 90 days in
   `analyze_logs.py` is no longer possible. A setting, if that is wanted.
-- **Try on the node** (rebuilt from monode: momail 0.8.0-alpha, motoss
+- **Try on the node** (rebuilt from monode: momail 0.8.1-alpha, motoss
   0.4.1, moread 0.6.2). Nothing here was tried outside tests:
   - **The base upgrade:** the first container to open it adds the two
     indexes of format 1.1 (a second or two on 840 MB). Then delete a few
@@ -171,7 +171,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 
 ## Done
 
-### momail: TLS on the dashboard's Links tab (momail 0.8.1-alpha; monode still builds 0.8.0-alpha)
+### momail: TLS on the dashboard's Links tab (momail 0.8.1-alpha; monode builds it)
 
 - A TLS column: Learned / Pinned / Verified with the port and the
   pinned certificate (full fingerprint and dates on hover), or plain,
@@ -183,8 +183,6 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   overwritten.
 - The state file is re-read when its size changes too, and no longer
   writes zero dates. momail #21, released as 0.8.1-alpha.
-- monode: bump `MOMAIL_VERSION` to v0.8.1-alpha (and its go.mod) when
-  rebuilding the node.
 
 ### momail: BinkP over TLS (momail 0.8.0-alpha; monode builds it)
 
