@@ -171,7 +171,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 
 ## Done
 
-### momail: TLS on the dashboard's Links tab (main, unreleased)
+### momail: TLS on the dashboard's Links tab (momail 0.8.1-alpha; monode still builds 0.8.0-alpha)
 
 - A TLS column: Learned / Pinned / Verified with the port and the
   pinned certificate (full fingerprint and dates on hover), or plain,
@@ -182,7 +182,9 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   `forget_tls` control action. An unreadable state file is never
   overwritten.
 - The state file is re-read when its size changes too, and no longer
-  writes zero dates. momail #21.
+  writes zero dates. momail #21, released as 0.8.1-alpha.
+- monode: bump `MOMAIL_VERSION` to v0.8.1-alpha (and its go.mod) when
+  rebuilding the node.
 
 ### momail: BinkP over TLS (momail 0.8.0-alpha; monode builds it)
 
