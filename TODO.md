@@ -111,7 +111,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   keeps 90 days (`HistoryKeepDays`), fixed. The old `session.log` kept
   everything until it rotated, so a look further back than 90 days in
   `analyze_logs.py` is no longer possible. A setting, if that is wanted.
-- **Try on the node** (rebuilt from monode: momail 0.8.1-alpha, motoss
+- **Try on the node** (rebuilt from monode: momail 0.8.2-alpha, motoss
   0.4.1, moread 0.6.2). Nothing here was tried outside tests:
   - **The base upgrade:** the first container to open it adds the two
     indexes of format 1.1 (a second or two on 840 MB). Then delete a few
@@ -168,13 +168,14 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 
 ## Done
 
-### momail: `tls_announce_port` (main, unreleased)
+### momail: `tls_announce_port` (momail 0.8.2-alpha; monode builds it)
 
 - The TLS port momail announces, for one reached at another number (a
   port mapping, a router forwarding 443); `-1` announces nothing (momail
   still answers TLS, other momails call it plain unless told). Default
   0: `tls_port`. The start-up log says what is announced. momail #22.
-- After the release: document it in monode's `node.reference.yaml`.
+- monode: in `node.reference.yaml` and its README (with Forget TLS), and
+  loaded by its test.
 
 ### momail: TLS on the dashboard's Links tab (momail 0.8.1-alpha; monode builds it)
 
