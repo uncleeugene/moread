@@ -93,7 +93,8 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   netmail are built but only tested with made-up entries: no nodelist was
   indexed on the test node.
 - **Not yet tried against real links:** the Call buttons in moread's Mailer
-  dialog (tests with stand-ins only). momail's toss after a real BinkP
+  dialog, and Toss button steps other than `toss` (`call`, `poll`, `run`,
+  `scan`): tests with stand-ins only. momail's toss after a real BinkP
   session (`after_session`) has worked: a test session with 2:5083/85 on
   2026-12-01 tossed 11 packets.
 - **Live transfer progress.** momail's `/api/stream` sends session start
@@ -136,6 +137,14 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   existing schedules, or warns once and does messages only. Update the
   docs that mention it (monode's `node.reference.yaml` and examples, which
   schedule `motoss purge` nightly, and motoss's README).
+- **Deleting on a real base.** Batch delete is tested with up to 1200
+  made-up messages (about half a second). Not yet tried on the real
+  840 MB base, where motoss's FTS triggers or a toss holding the lock may
+  slow it; if it is slow, delete in one transaction in the store instead
+  of one `base.Delete` per message.
+- **Selection in thread view.** `*` selects collapsed threads' messages
+  too (they match the filter); Shift ranges cover only what is shown.
+  Consider whether that is what one expects.
 - **Releases are built by hand** (momail's and moread's zips) while GitHub
   Actions is locked by a billing issue on the account; the release
   workflow fails on every tag until it is sorted out in GitHub's settings.
@@ -145,7 +154,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 
 ## Done
 
-### Deleting, selecting, area keys, the Toss button
+### Deleting, selecting, area keys, the Toss button (moread 0.6.0)
 
 - Any message can be deleted (Del or ⌫), received ones too: the spec's
   delete (§8.4) is a plain DELETE, and duplicate detection does not use
@@ -162,6 +171,7 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 - `toss_button: {label, do}` in the configuration, or set in the Mailer
   dialog (kept in `moread-settings.json` in data_dir, wins until reset).
   Steps map to momail's API: toss, run, call_now, queue_poll, force_scan.
+- Released as moread 0.6.0; monode builds it.
 
 ### monode: the Docker setup in its own project
 
