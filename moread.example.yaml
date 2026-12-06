@@ -84,6 +84,21 @@ origin: Jazz Station, Almaty
 #  url: http://momail:8080        # momail's api_port; in Docker its service name
 #  token: change-me               # momail's api_token
 
+# Optional. What the ⇅ Toss button (Shift+S) does: its label and steps, in
+# order, stopping at the first that fails:
+#   toss                     the tosser (momail's toss job, or the poke flag)
+#   run JOB                  one of momail's jobs
+#   call ADDRESS             call a system now
+#   poll ADDRESS [FLAVOR]    queue a poll: crash (default), normal, direct, hold
+#   scan                     have momail look at its outbound now
+# All but toss need mailer above. The Mailer dialog (Shift+M) can change it
+# too: that is kept in data_dir (moread-settings.json) and wins until you
+# press "Back to the configuration's". Logging out and poke_on_save always
+# just toss. Default: label "⇅ Toss", do [toss].
+#toss_button:
+#  label: "⇅ Toss & poll"
+#  do: [toss, "poll 2:5083/444"]
+
 # Optional. Semaphore files shared with whatever runs the tosser. momail
 # can watch the poke flag itself (semaphores in its configuration);
 # contrib/toss-on-poke.sh does it from any scheduler. New mail needs no

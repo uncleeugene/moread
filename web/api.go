@@ -3,6 +3,7 @@ package web
 import (
 	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"net/http"
 	"regexp"
@@ -112,6 +113,7 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"search":    s.idx != nil && s.idx.Available(),
 		"poke":      s.cfg.Flags.Poke != "" || s.mailer != nil,
 		"mailer":    s.mailer != nil,
+		"toss":      s.tossButtonJSON(),
 		// The page offers "Change password" unless it is in moread.yaml.
 		"password_in_config": s.cfg.PasswordHash != "",
 	})
@@ -383,7 +385,17 @@ func (s *Server) handleMessageFlags(w http.ResponseWriter, r *http.Request) {
 		httpError(w, http.StatusBadRequest, "bad request")
 		return
 	}
-	var set, clear uint32
+	set, clear := flagBits(req.Read, req.Marked)
+	if err := s.st.SetFlags(id, set, clear); err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// flagBits turns "read: true, marked: false" into the bits to set and to
+// clear; a missing field leaves its flag alone.
+func flagBits(read, marked *bool) (set, clear uint32) {
 	apply := func(p *bool, bit uint32) {
 		if p == nil {
 			return
@@ -394,26 +406,99 @@ func (s *Server) handleMessageFlags(w http.ResponseWriter, r *http.Request) {
 			clear |= bit
 		}
 	}
-	apply(req.Read, msgbase.FlagRead)
-	apply(req.Marked, msgbase.FlagMarked)
-	if err := s.st.SetFlags(id, set, clear); err != nil {
-		s.fail(w, err)
-		return
-	}
-	writeJSON(w, map[string]bool{"ok": true})
+	apply(read, msgbase.FlagRead)
+	apply(marked, msgbase.FlagMarked)
+	return set, clear
 }
 
+// maxBatch is the most messages one request may change or delete.
+const maxBatch = 50000
+
+// readIDs reads {"ids": [...], ...} into req (which has an IDs field) and
+// checks the ids.
+func readIDs(w http.ResponseWriter, r *http.Request, req any, ids *[]int64) bool {
+	if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(req); err != nil {
+		httpError(w, http.StatusBadRequest, "bad request")
+		return false
+	}
+	if len(*ids) == 0 || len(*ids) > maxBatch {
+		httpError(w, http.StatusBadRequest, fmt.Sprintf("give between 1 and %d message ids", maxBatch))
+		return false
+	}
+	return true
+}
+
+// handleFlagsMany sets or clears read and marked on several messages:
+// {"ids": [1, 2], "read": true}.
+func (s *Server) handleFlagsMany(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs    []int64 `json:"ids"`
+		Read   *bool   `json:"read"`
+		Marked *bool   `json:"marked"`
+	}
+	if !readIDs(w, r, &req, &req.IDs) {
+		return
+	}
+	set, clear := flagBits(req.Read, req.Marked)
+	for _, id := range req.IDs {
+		if err := s.st.SetFlags(id, set, clear); err != nil && !errors.Is(err, msgbase.ErrNotFound) {
+			s.fail(w, err)
+			return
+		}
+	}
+	writeJSON(w, map[string]any{"ok": true, "changed": len(req.IDs)})
+}
+
+// handleMessageDelete deletes one message: an unsent one of yours, or one
+// received.
 func (s *Server) handleMessageDelete(w http.ResponseWriter, r *http.Request) {
 	id, ok := pathID(r)
 	if !ok {
 		httpError(w, http.StatusBadRequest, "bad message id")
 		return
 	}
-	if err := s.st.DeleteLocal(id); err != nil {
+	n, err := s.deleteMessages([]int64{id})
+	if err != nil {
 		s.fail(w, err)
 		return
 	}
+	if n == 0 {
+		httpError(w, http.StatusNotFound, "not found")
+		return
+	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// handleDeleteMany deletes several messages: {"ids": [1, 2]}.
+func (s *Server) handleDeleteMany(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		IDs []int64 `json:"ids"`
+	}
+	if !readIDs(w, r, &req, &req.IDs) {
+		return
+	}
+	n, err := s.deleteMessages(req.IDs)
+	if err != nil {
+		s.fail(w, err)
+		return
+	}
+	writeJSON(w, map[string]any{"ok": true, "deleted": n})
+}
+
+// deleteMessages deletes messages and takes them out of moread's search
+// index.
+func (s *Server) deleteMessages(ids []int64) (int, error) {
+	start := time.Now()
+	n, err := s.st.Delete(ids)
+	if n > 0 && s.idx != nil {
+		if ferr := s.idx.Forget(ids); ferr != nil {
+			log.Printf("search index: forgetting deleted messages: %v", ferr)
+		}
+	}
+	if n > 1 {
+		log.Printf("deleted %d messages (%s)", n, time.Since(start).Round(time.Millisecond))
+	}
+	return n, err
 }
 
 // ---- writing ------------------------------------------------------------------

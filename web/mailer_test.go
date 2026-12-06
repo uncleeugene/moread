@@ -47,10 +47,10 @@ func newFakeMailer(t *testing.T) *fakeMailer {
 		fmt.Fprint(w, `[{"address":"2:5083/444","active":true,"stats":{"failed_in_a_row":0}}]`)
 	}))
 	mux.HandleFunc("/api/control", auth(func(w http.ResponseWriter, r *http.Request) {
-		var req struct{ Action, Address, Job string }
+		var req struct{ Action, Address, Job, Flavor string }
 		json.NewDecoder(r.Body).Decode(&req)
 		m.mu.Lock()
-		m.actions = append(m.actions, strings.TrimSpace(req.Action+" "+req.Address+req.Job))
+		m.actions = append(m.actions, strings.Join(strings.Fields(req.Action+" "+req.Address+req.Job+" "+req.Flavor), " "))
 		m.mu.Unlock()
 		if req.Action == "run" && req.Job != "backup" && req.Job != "toss" {
 			w.WriteHeader(http.StatusNotFound)

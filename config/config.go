@@ -76,6 +76,11 @@ type Config struct {
 	// to toss and to call, and show what it does. Optional.
 	Mailer Mailer `yaml:"mailer"`
 
+	// TossButton is what the ⇅ Toss button does (see TossButton). The
+	// page can change it; what is set there is kept in DataDir and wins
+	// over this until it is reset.
+	TossButton TossButton `yaml:"toss_button"`
+
 	// ScanCommand is run after a message is saved, for instance
 	// ["motoss", "-c", "/etc/ftn/motoss.yaml", "scan"], so that it goes out
 	// at once. Optional.
@@ -183,6 +188,10 @@ func Load(path string) (*Config, error) {
 		if c.MainAddr, err = ftn.ParseAddr(c.Address); err != nil {
 			errs = append(errs, err)
 		}
+	}
+	c.TossButton = c.TossButton.WithDefaults()
+	if err := c.TossButton.Check(c.Mailer.URL != ""); err != nil {
+		errs = append(errs, fmt.Errorf("toss_button: %w", err))
 	}
 	if len(errs) > 0 {
 		return nil, fmt.Errorf("%s: %w", path, errors.Join(errs...))
