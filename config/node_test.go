@@ -3,6 +3,7 @@ package config
 import (
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -86,6 +87,14 @@ func TestNodeReaderOverrides(t *testing.T) {
 	c, err = Load(writeNode(t, strings.Replace(nodeYAML, "  api_port: 8080\n", "", 1)))
 	if err != nil || c.Mailer.URL != "" {
 		t.Errorf("mailer without api_port: %v %+v", err, c.Mailer)
+	}
+	// avocado's section is accepted and changes nothing for moread.
+	np := writeNode(t, nodeYAML)
+	plain, _ := Load(np)
+	os.WriteFile(np, []byte(nodeYAML+"bbs:\n  telnet_listen: \":2323\"\n  levels: {10: {minutes_per_day: 60}}\n"), 0o600)
+	withBBS, err := Load(np)
+	if err != nil || !reflect.DeepEqual(plain, withBBS) {
+		t.Errorf("bbs: %v\n%+v\n%+v", err, plain, withBBS)
 	}
 	if _, err := Load(writeNode(t, nodeYAML+"readr: {}\n")); err == nil || !strings.Contains(err.Error(), `unknown section "readr"`) {
 		t.Errorf("unknown section: %v", err)

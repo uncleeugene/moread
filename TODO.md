@@ -68,7 +68,6 @@ Squish area, as with any Squish editor), slower on very large areas.
 - **Live transfer progress.** The Mailer dialog polls `/api/mailer` every
   2 seconds for the file being moved; switch to a progress event on
   momail's `/api/stream` once momail has one (momail's TODO).
-- **For avocado:** accept (and ignore) the `bbs` section in `node.yaml`.
 - **TestDeleteMany fails under `-race`:** deleting 1001 messages takes
   longer than the test server's 2-second write timeout with the race
   detector on (EOF on the delete request). Passes without `-race`.
@@ -77,6 +76,11 @@ Squish area, as with any Squish editor), slower on very large areas.
   tag until it is sorted out in GitHub's settings.
 
 ## Done
+
+### The `bbs` section (node configuration 1.1)
+
+moread accepts avocado's `bbs` section in `node.yaml` and leaves it alone
+(motoss's spec, 3.4). Not released yet.
 
 ### The shared packages move to ftnkit
 
