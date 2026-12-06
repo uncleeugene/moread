@@ -26,6 +26,9 @@ const state = {
     threaded: localStorage.getItem('moread-threads') === '1',
     tree: null,     // in thread view: for each view position, how to draw it
     collapsed: new Set(), // ids of the first messages of collapsed threads
+    matched: [],    // indexes into msgs the filter lets through (collapsed threads too)
+    picked: new Set(), // ids of the selected messages
+    anchor: -1,     // view position a Shift range starts from
 };
 
 // ---- API --------------------------------------------------------------------
@@ -292,7 +295,48 @@ function renderAreas() {
             box.append(row);
         }
     }
+    const n = totalUnread();
+    document.title = n ? `(${n}) moread` : 'moread';
+    updateUnreadHints();
 }
+
+// The unread areas out of sight above and below the visible part of the
+// area list, for the hints at its edges.
+function hiddenUnread() {
+    const box = $('#areas');
+    const view = box.getBoundingClientRect();
+    const up = [], down = [];
+    for (const row of box.querySelectorAll('.area.unread')) {
+        const r = row.getBoundingClientRect();
+        const mid = (r.top + r.bottom) / 2;
+        if (mid < view.top) up.push(row);
+        else if (mid > view.bottom) down.push(row);
+    }
+    return { up, down };
+}
+
+function updateUnreadHints() {
+    const { up, down } = hiddenUnread();
+    const say = (b, rows, arrow) => {
+        b.hidden = rows.length === 0;
+        const n = rows.reduce((k, r) => k + Number((r.querySelector('.badge') || {}).textContent || 0), 0);
+        b.textContent = `${arrow} ${rows.length} area${rows.length === 1 ? '' : 's'} with unread (${n})`;
+    };
+    say($('#areas-up'), up, '▲');
+    say($('#areas-down'), down, '▼');
+}
+
+$('#areas').addEventListener('scroll', () => requestAnimationFrame(updateUnreadHints));
+window.addEventListener('resize', () => updateUnreadHints());
+// A hint scrolls to the nearest unread area it counts.
+$('#areas-up').addEventListener('click', () => {
+    const { up } = hiddenUnread();
+    if (up.length) up[up.length - 1].scrollIntoView({ block: 'center' });
+});
+$('#areas-down').addEventListener('click', () => {
+    const { down } = hiddenUnread();
+    if (down.length) down[0].scrollIntoView({ block: 'center' });
+});
 
 $('#areas').addEventListener('click', (e) => {
     const row = e.target.closest('.area');
@@ -318,6 +362,7 @@ function applyFilter() {
             idx.push(i);
         }
     });
+    state.matched = idx;
     if (threadsOn()) {
         buildThreads(idx);
     } else {
@@ -456,6 +501,7 @@ function renderList() {
         row.dataset.v = v;
         if (!m.read) row.classList.add('unread');
         if (v === state.sel) row.classList.add('sel');
+        if (state.picked.has(m.id)) row.classList.add('picked');
         if (state.me && sameName(m.to, state.me.name)) row.classList.add('tome');
         const num = el('span', 'c-num');
         if (m.marked) num.append(el('span', 'mk', '★ '));
@@ -493,7 +539,176 @@ $('#list-rows').addEventListener('click', (e) => {
     const tw = e.target.closest('.tw');
     if (tw) { toggleThread(Number(tw.dataset.root)); return; }
     const row = e.target.closest('.row');
-    if (row) select(Number(row.dataset.v));
+    if (!row) return;
+    const v = Number(row.dataset.v);
+    if (e.ctrlKey || e.metaKey) {
+        // Ctrl/Cmd+click: add it to the selection or take it out (with
+        // the message shown, when the selection starts).
+        const id = state.msgs[state.view[v]].id;
+        if (state.picked.size === 0 && state.sel >= 0 && state.sel !== v) pick(state.sel, true);
+        pick(v, !state.picked.has(id));
+        state.anchor = v;
+        showPicked();
+        return;
+    }
+    if (e.shiftKey) {
+        pickRange(state.anchor >= 0 ? state.anchor : Math.max(0, state.sel), v);
+        select(v);
+        return;
+    }
+    if (state.picked.size) clearPicked();
+    state.anchor = v;
+    select(v);
+});
+
+// ---- Selecting several messages ----------------------------------------------
+
+function pick(v, on) {
+    const m = state.msgs[state.view[v]];
+    if (!m) return;
+    if (on) state.picked.add(m.id);
+    else state.picked.delete(m.id);
+}
+
+// pickRange selects the messages from view position a to b; the earlier
+// selection stays.
+function pickRange(a, b) {
+    const [lo, hi] = a < b ? [a, b] : [b, a];
+    for (let v = lo; v <= hi; v++) pick(v, true);
+    showPicked();
+}
+
+function clearPicked() {
+    state.picked.clear();
+    state.anchor = state.sel;
+    showPicked();
+}
+
+// pickedIds are the selected messages, in list order.
+function pickedIds() {
+    return state.msgs.filter((m) => state.picked.has(m.id)).map((m) => m.id);
+}
+
+function showPicked() {
+    // Only what the list still has can stay selected.
+    if (state.picked.size) {
+        const have = new Set(state.msgs.map((m) => m.id));
+        for (const id of state.picked) if (!have.has(id)) state.picked.delete(id);
+    }
+    const n = state.picked.size;
+    $('#pick-bar').hidden = n === 0;
+    $('#pick-count').textContent = `${n} selected`;
+    renderList();
+    updateStatus();
+}
+
+// pickAll selects every message the filter lets through, those in
+// collapsed threads too.
+function pickAll() {
+    for (const i of state.matched) state.picked.add(state.msgs[i].id);
+    showPicked();
+    toast(`${state.picked.size} selected. Del deletes them, Esc clears.`);
+}
+
+// pickSender selects every message shown from the sender of the one
+// you are on.
+function pickSender() {
+    const cur = state.sel >= 0 && state.msgs[state.view[state.sel]];
+    if (!cur) return;
+    for (const i of state.matched) {
+        const m = state.msgs[i];
+        if (m.from === cur.from) state.picked.add(m.id);
+    }
+    showPicked();
+}
+
+// Requests in parts, so a very big selection does not hit the server's
+// limit and the page can say how far it got.
+const BATCH = 2000;
+
+async function flagPicked(body) {
+    const ids = pickedIds();
+    for (let k = 0; k < ids.length; k += BATCH) {
+        await api('/api/messages/flags', { method: 'POST', body: { ids: ids.slice(k, k + BATCH), ...body } });
+    }
+    for (const m of state.msgs) {
+        if (!state.picked.has(m.id)) continue;
+        if (body.read !== undefined) m.read = body.read;
+        if (body.marked !== undefined) m.marked = body.marked;
+    }
+    await loadAreas();
+    renderList();
+    updateStatus();
+    toast(`${ids.length} marked ${body.read ? 'read' : 'unread'}`);
+}
+
+// deleteMessages deletes, after asking, the selected messages or the one
+// shown.
+async function deleteMessages() {
+    let ids;
+    let question;
+    if (state.picked.size) {
+        ids = pickedIds();
+        const local = state.msgs.filter((m) => state.picked.has(m.id) && m.unsent).length;
+        question = `Delete ${ids.length} selected message${ids.length === 1 ? '' : 's'}?` +
+            (local ? ` ${local} of them have not been sent yet.` : '') + ' This cannot be undone.';
+    } else {
+        const m = state.msg;
+        if (!m) return;
+        ids = [m.id];
+        question = m.state === 'local'
+            ? 'Delete this message? It has not been sent yet.'
+            : `Delete this message from ${m.from}? This cannot be undone.`;
+    }
+    if (!confirm(question)) return;
+    // Where to go next: the first message after the current one that stays.
+    const gone = new Set(ids);
+    let nextId = 0;
+    for (let v = Math.max(0, state.sel); v < state.view.length && !nextId; v++) {
+        const id = state.msgs[state.view[v]].id;
+        if (!gone.has(id)) nextId = id;
+    }
+    for (let v = state.sel - 1; v >= 0 && !nextId; v--) {
+        const id = state.msgs[state.view[v]].id;
+        if (!gone.has(id)) nextId = id;
+    }
+    let deleted = 0;
+    try {
+        for (let k = 0; k < ids.length; k += BATCH) {
+            if (ids.length > BATCH) toast(`Deleting… ${k} of ${ids.length}`);
+            const r = await api('/api/messages/delete', { method: 'POST', body: { ids: ids.slice(k, k + BATCH) } });
+            deleted += r.deleted;
+        }
+    } finally {
+        state.picked.clear();
+        state.anchor = -1;
+        $('#pick-bar').hidden = true;
+        state.msgs = state.msgs.filter((m) => !gone.has(m.id));
+        if (state.msg && gone.has(state.msg.id)) state.msg = null;
+        await loadAreas();
+        if (state.search) {
+            applyFilter();
+            const v = state.view.findIndex((i) => state.msgs[i].id === nextId);
+            if (v >= 0) await select(v);
+            else { state.sel = -1; renderList(); showEmptyView(); }
+        } else {
+            await openArea(state.areaId, { keepFilter: true, selectId: nextId });
+        }
+    }
+    toast(deleted === 1 ? 'Deleted' : `${deleted} messages deleted`);
+}
+
+$('#pick-bar').addEventListener('click', (e) => {
+    const b = e.target.closest('button[data-pick]');
+    if (!b) return;
+    b.blur();
+    switch (b.dataset.pick) {
+        case 'read': run(() => flagPicked({ read: true })); break;
+        case 'unread': run(() => flagPicked({ read: false })); break;
+        case 'sender': pickSender(); break;
+        case 'delete': run(deleteMessages); break;
+        case 'clear': clearPicked(); break;
+    }
 });
 
 function ensureVisible(v) {
@@ -517,9 +732,22 @@ async function openArea(id, opts = {}) {
     const a = areaById(id);
     if (a) Object.assign(a, data.area);
     renderAreas();
+    const cur = $(`#areas .area[data-id="${id}"]`);
+    if (cur) {
+        // Twice: the hints at the list's edges may come or go with the
+        // scroll and cover it.
+        cur.scrollIntoView({ block: 'nearest' });
+        updateUnreadHints();
+        cur.scrollIntoView({ block: 'nearest' });
+    }
     $('#crumb-area').textContent = data.area.tag;
     $('#crumb-desc').textContent = data.area.description || '';
-    if (changed) state.collapsed.clear();
+    if (changed) {
+        state.collapsed.clear();
+        state.picked.clear();
+        state.anchor = -1;
+        $('#pick-bar').hidden = true;
+    }
     if (changed && !opts.keepFilter) {
         state.filter = '';
         $('#filter').value = '';
@@ -631,7 +859,6 @@ function renderMessage(m) {
     $('#v-date').title = m.arrived ? `Arrived ${new Date(m.arrived * 1000).toLocaleString()}` : '';
     $('#btn-mark').textContent = m.marked ? '★' : '☆';
     $('#btn-mark').classList.toggle('on', m.marked);
-    $('#btn-delete').hidden = m.state !== 'local';
     $('#btn-edit').hidden = m.state !== 'local';
 
     const thread = $('#v-thread');
@@ -789,17 +1016,6 @@ async function catchUp() {
     await openArea(state.areaId, { keep: true });
 }
 
-async function deleteUnsent() {
-    const m = state.msg;
-    if (!m || m.state !== 'local') return;
-    if (!confirm('Delete this message? It has not been sent yet.')) return;
-    await api(`/api/messages/${m.id}`, { method: 'DELETE' });
-    toast('Deleted');
-    state.msg = null;
-    await loadAreas();
-    await openArea(state.areaId);
-}
-
 function toggleKludges() {
     state.showKludges = !state.showKludges;
     $('#v-body').classList.toggle('hide-kludges', !state.showKludges);
@@ -810,7 +1026,18 @@ function nextUnread() {
         if (!state.msgs[state.view[v]].read) return select(v);
     }
     const next = nextAreaWithUnread(1, false);
-    toast(next ? `No more unread here. Press ] for ${next.tag}.` : 'No more unread mail.');
+    toast(next ? `No more unread here. Shift+] goes to ${next.tag}.` : 'No more unread mail.');
+}
+
+// nextArea opens the area before or after this one in the list.
+function nextArea(dir) {
+    const order = areaOrder();
+    const cur = order.findIndex((a) => a.id === state.areaId);
+    const a = order[cur + dir];
+    if (!a) { toast(dir > 0 ? 'This is the last area.' : 'This is the first area.'); return; }
+    run(() => openArea(a.id));
+    state.areaCursor = cur + dir;
+    scrollAreaCursor();
 }
 
 function nextAreaWithUnread(dir, open = true) {
@@ -839,7 +1066,7 @@ document.querySelector('.msg-toolbar').addEventListener('click', (e) => {
             case 'forward': return openCompose('forward');
             case 'mark': return toggleMark();
             case 'kludges': return toggleKludges();
-            case 'delete': return deleteUnsent();
+            case 'delete': return deleteMessages();
             case 'edit': return openCompose('edit');
         }
     });
@@ -1074,6 +1301,7 @@ function updateStatus() {
         const a = areaById(state.areaId);
         if (a && a.unread) left.push(`${a.unread} unread`);
         if (state.filter) left.push(`filter: ${state.view.length} shown`);
+        if (state.picked.size) left.push(`${state.picked.size} selected`);
     }
     if (state.composing) left.push('Writing — Ctrl+Enter saves, Esc cancels');
     $('#st-left').textContent = left.join('  ·  ');
@@ -1130,6 +1358,27 @@ document.addEventListener('keydown', (e) => {
         }
     }
 
+    // [ and ] by the key's place, so they work in any keyboard layout;
+    // with Shift ({ and }) to the areas with unread mail.
+    if (e.code === 'BracketLeft' || e.code === 'BracketRight' || '[]{}'.includes(e.key) && e.key.length === 1) {
+        const dir = e.code === 'BracketRight' || e.key === ']' || e.key === '}' ? 1 : -1;
+        if (e.shiftKey || e.key === '{' || e.key === '}') nextAreaWithUnread(dir);
+        else nextArea(dir);
+        e.preventDefault();
+        return;
+    }
+    // Shift+arrows: select a run of messages.
+    if (e.shiftKey && (e.key === 'ArrowRight' || e.key === 'ArrowLeft')) {
+        const to = state.sel + (e.key === 'ArrowRight' ? 1 : -1);
+        if (state.sel >= 0 && to >= 0 && to < state.view.length) {
+            if (state.anchor < 0) state.anchor = state.sel;
+            pickRange(state.sel, to);
+            select(to);
+        }
+        e.preventDefault();
+        return;
+    }
+
     const body = $('#v-body');
     const page = body.clientHeight * 0.9;
     const k = e.key;
@@ -1148,8 +1397,6 @@ document.addEventListener('keydown', (e) => {
             if (!$('#view').hidden && body.scrollTop + body.clientHeight < body.scrollHeight - 4) body.scrollBy(0, page);
             else nextUnread();
             break;
-        case ']': nextAreaWithUnread(1); break;
-        case '[': nextAreaWithUnread(-1); break;
         case 'a': case 'A': $('#areas').focus(); renderAreas(); scrollAreaCursor(); break;
         case 'r': run(() => openCompose('reply')); break;
         case 'R': run(moveReply); break;
@@ -1163,7 +1410,12 @@ document.addEventListener('keydown', (e) => {
         case 'c': if (state.msg && state.msg.replies.length) gotoMessage(state.msg.replies[0]); break;
         case 'p': case 'P': if (state.msg && state.msg.reply_to) gotoMessage(state.msg.reply_to); break;
         case 'v': case 'V': toggleKludges(); break;
-        case 'Escape': if (state.search) exitSearch(); else handled = false; break;
+        case 'Escape':
+            if (state.picked.size) clearPicked();
+            else if (state.search) exitSearch();
+            else handled = false;
+            break;
+        case '*': pickAll(); break;
         case 'S': run(poke); break;
         case 'M': run(openMailer); break;
         case 't': case 'T': setThreads(!state.threaded); toast(state.threaded ? 'Threads' : 'Flat list'); break;
@@ -1177,7 +1429,8 @@ document.addEventListener('keydown', (e) => {
             toast(`Layout: ${next === 'auto' ? `auto (${effectiveLayout()} now)` : next}`);
             break;
         }
-        case 'Delete': run(deleteUnsent); break;
+        // Backspace too: a MacBook's Delete key sends it.
+        case 'Delete': case 'Backspace': run(deleteMessages); break;
         case '/': $('#filter').focus(); break;
         case '?': $('#help').showModal(); break;
         default: handled = false;
@@ -1332,6 +1585,7 @@ async function start() {
     clearInterval(start.timer);
     start.timer = setInterval(() => run(refresh), 60000);
     $('#btn-poke').hidden = !state.me.poke;
+    showTossButton(state.me.toss);
     $('#btn-password').hidden = state.me.password_in_config;
     if (state.me.mailer) run(loadMailerStatus);
     startEvents();
@@ -1342,8 +1596,66 @@ async function start() {
 async function poke() {
     if (!state.me.poke) { toast('No poke flag is set up (flags.poke in moread.yaml).'); return; }
     const r = await api('/api/poke', { method: 'POST' });
-    toast(r.via === 'mailer' ? 'Asked the mailer to toss.' : 'Asked the tosser to run.');
+    const done = r.done || ['toss'];
+    if (done.length === 1 && done[0] === 'toss') toast(r.via === 'mailer' ? 'Asked the mailer to toss.' : 'Asked the tosser to run.');
+    else toast(`Asked the mailer: ${done.join(', ')}.`);
 }
+
+// ---- The toss button ---------------------------------------------------------------
+
+function showTossButton(tb) {
+    if (!tb) return;
+    state.me.toss = tb;
+    const b = $('#btn-poke');
+    b.textContent = tb.label;
+    b.title = `${tb.do.join(', ')} (Shift+S)`;
+    $('#md-toss').textContent = tb.label;
+    $('#md-toss').title = tb.do.join(', ');
+}
+
+// fillTossForm puts the button's settings in the Mailer dialog's form.
+function fillTossForm(m) {
+    const tb = state.me.toss;
+    if (!tb) return;
+    $('#tb-label').value = tb.label;
+    $('#tb-do').value = tb.do.join('\n');
+    $('#tb-error').textContent = '';
+    const cfg = tb.config || {};
+    $('#tb-from').textContent = tb.from === 'page'
+        ? `Set on this page. The configuration's: ${cfg.label} (${(cfg.do || []).join(', ')}).`
+        : tb.from === 'config' ? 'From the configuration (toss_button).' : '';
+    $('#tb-reset').hidden = tb.from !== 'page';
+    const known = [];
+    const jobs = ((m && m.jobs) || []).map((j) => j.name).filter((n) => n !== 'toss');
+    if (jobs.length) known.push(`Jobs: ${jobs.join(', ')}`);
+    const links = ((m && m.links) || []).map((l) => l.address);
+    if (links.length) known.push(`Links: ${links.join(', ')}`);
+    $('#tb-known').textContent = known.join(' · ');
+    $('#tb-form').querySelectorAll('input, textarea, button').forEach((x) => { x.disabled = !tb.can_save; });
+    if (!tb.can_save) $('#tb-error').textContent = 'moread has no data folder (data_dir) to keep it in; set toss_button in the configuration.';
+}
+
+$('#tb-form').addEventListener('submit', (e) => {
+    e.preventDefault();
+    run(async () => {
+        try {
+            const tb = await api('/api/toss-button', { method: 'PUT', body: {
+                label: $('#tb-label').value, do: $('#tb-do').value.split('\n'),
+            } });
+            showTossButton(tb);
+            fillTossForm(fillTossForm.m);
+            toast('Toss button saved');
+        } catch (err) {
+            if (err.status === 400) $('#tb-error').textContent = err.message;
+            else throw err;
+        }
+    });
+});
+$('#tb-reset').addEventListener('click', () => run(async () => {
+    showTossButton(await api('/api/toss-button', { method: 'DELETE' }));
+    fillTossForm(fillTossForm.m);
+    toast('The toss button is the configuration\'s again');
+}));
 
 // ---- The mailer (momail) ----------------------------------------------------------
 
@@ -1564,12 +1876,13 @@ async function loadMailerDialog() {
             table.append(cells(el('tr'), el('td', 'addr', l.address), res, act));
         }
         lb.append(table);
-    }
+    }    return m;
 }
 
 async function openMailer() {
     if (!state.me.mailer) { toast('moread works without a mailer (mailer in moread.yaml).'); return; }
-    await loadMailerDialog();
+    fillTossForm.m = await loadMailerDialog();
+    fillTossForm(fillTossForm.m);
     $('#mailer-dialog').showModal();
     // Transfers move on: look again while the dialog is open.
     clearInterval(mailer.timer);

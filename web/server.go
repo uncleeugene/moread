@@ -35,7 +35,9 @@ type Server struct {
 	events  hub
 	// mailer is the node's momail, nil when moread works without one;
 	// mailerUp tells whether its event stream is connected.
-	mailer   *mailer.Client
+	mailer *mailer.Client
+	// toss is what the Toss button does.
+	toss     *tossButtons
 	mailerUp atomic.Bool
 	// flagEvery and baseEvery are how often the new-mail flag and the
 	// message base are looked at.
@@ -52,6 +54,7 @@ func New(cfg *config.Config, st *store.Store, idx search.Searcher, tpl compose.T
 		cfg: cfg, st: st, idx: idx, tpl: tpl, version: version,
 		auth:      a,
 		scans:     make(chan struct{}, 1),
+		toss:      newTossButtons(cfg),
 		flagEvery: 5 * time.Second,
 		baseEvery: 2 * time.Second,
 	}
@@ -79,6 +82,11 @@ func (s *Server) Handler() http.Handler {
 	api.HandleFunc("POST /api/messages/{id}/read", s.handleMessageRead)
 	api.HandleFunc("POST /api/messages/{id}/flags", s.handleMessageFlags)
 	api.HandleFunc("DELETE /api/messages/{id}", s.handleMessageDelete)
+	api.HandleFunc("POST /api/messages/delete", s.handleDeleteMany)
+	api.HandleFunc("POST /api/messages/flags", s.handleFlagsMany)
+	api.HandleFunc("GET /api/toss-button", s.handleTossButton)
+	api.HandleFunc("PUT /api/toss-button", s.handleTossButtonSet)
+	api.HandleFunc("DELETE /api/toss-button", s.handleTossButtonReset)
 	api.HandleFunc("GET /api/messages/{id}/edit", s.handleEdit)
 	api.HandleFunc("PUT /api/messages/{id}", s.handleUpdate)
 	api.HandleFunc("GET /api/draft", s.handleDraft)

@@ -222,16 +222,23 @@ func (s *Store) Add(m *msgbase.Message) error { return s.base.Add(m) }
 // UpdateLocal changes a message that has not been exported yet.
 func (s *Store) UpdateLocal(m *msgbase.Message) error { return s.base.UpdateLocal(m) }
 
-// DeleteLocal deletes a message that has not been exported yet.
-func (s *Store) DeleteLocal(id int64) error {
-	m, err := s.base.Get(id)
-	if err != nil {
-		return err
+// Delete deletes messages, whatever their state: unsent ones of yours,
+// and received ones (a flood, say). The tosser's duplicate check does not
+// rely on the messages table, so deleted echomail does not come back
+// (spec, Section 8.4). Ids that are already gone are skipped. It returns
+// how many it deleted.
+func (s *Store) Delete(ids []int64) (int, error) {
+	n := 0
+	for _, id := range ids {
+		switch err := s.base.Delete(id); {
+		case err == nil:
+			n++
+		case errors.Is(err, msgbase.ErrNotFound):
+		default:
+			return n, err
+		}
 	}
-	if m.State != msgbase.LocalNew {
-		return msgbase.ErrNotLocal
-	}
-	return s.base.Delete(id)
+	return n, nil
 }
 
 // NewMsgID returns a MSGID for a message from addr that no message in the

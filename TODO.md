@@ -145,6 +145,24 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 
 ## Done
 
+### Deleting, selecting, area keys, the Toss button
+
+- Any message can be deleted (Del or ⌫), received ones too: the spec's
+  delete (§8.4) is a plain DELETE, and duplicate detection does not use
+  the messages table. moread's own search index forgets them; motoss's
+  contentless index keeps stale rows until motoss cleans it, which is
+  harmless (readers join with messages, §5.6).
+- Selecting several: Ctrl/⌘+click, Shift+click, Shift+←/→, `*` (all the
+  filter shows), "Same sender"; Read, Unread, Delete on the selection.
+  `POST /api/messages/delete` and `/api/messages/flags` take ids; the page
+  sends them 2000 at a time. 1200 deleted in about half a second.
+- `[`/`]` previous/next area, Shift (`{`/`}`) the ones with unread, by key
+  position, so any keyboard layout works. Hints at the area list's edges
+  for unread areas out of sight; the unread total in the title.
+- `toss_button: {label, do}` in the configuration, or set in the Mailer
+  dialog (kept in `moread-settings.json` in data_dir, wins until reset).
+  Steps map to momail's API: toss, run, call_now, queue_poll, force_scan.
+
 ### monode: the Docker setup in its own project
 
 github.com/uncleeugene/monode: the compose file and `momail.Dockerfile`

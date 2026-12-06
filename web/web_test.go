@@ -312,12 +312,15 @@ func TestReadAndReply(t *testing.T) {
 		t.Errorf("replies: %v", m.Replies)
 	}
 
-	// An unsent message can be deleted; a received one cannot.
-	if code := f.do("DELETE", "/api/messages/"+itoa(f.origID), nil, nil, true); code != 409 {
-		t.Errorf("delete received: %d", code)
-	}
+	// Any message can be deleted: an unsent one, and a received one.
 	if code := f.do("DELETE", "/api/messages/"+itoa(saved.ID), nil, nil, true); code != 200 {
 		t.Errorf("delete unsent: %d", code)
+	}
+	if code := f.do("DELETE", "/api/messages/"+itoa(f.origID), nil, nil, true); code != 200 {
+		t.Errorf("delete received: %d", code)
+	}
+	if code := f.do("DELETE", "/api/messages/"+itoa(f.origID), nil, nil, true); code != 404 {
+		t.Errorf("delete again: %d", code)
 	}
 }
 

@@ -10,7 +10,6 @@ import (
 	"sync"
 	"time"
 
-	"github.com/uncleeugene/moread/mailer"
 	"github.com/uncleeugene/moread/store"
 )
 
@@ -73,25 +72,6 @@ func (s *Server) requestToss(reason string) (via string, err error) {
 		return "", perr
 	}
 	return "flag", nil
-}
-
-func (s *Server) handlePoke(w http.ResponseWriter, r *http.Request) {
-	via, err := s.requestToss("request")
-	if err != nil {
-		var me *mailer.Error
-		switch {
-		case errors.Is(err, errNoPoke):
-			httpError(w, http.StatusNotFound, err.Error())
-		case errors.As(err, &me) && me.Code == 0:
-			httpError(w, http.StatusBadGateway, me.Message)
-		case errors.As(err, &me):
-			httpError(w, http.StatusBadGateway, "the mailer: "+me.Message)
-		default:
-			httpError(w, http.StatusBadGateway, err.Error())
-		}
-		return
-	}
-	writeJSON(w, map[string]any{"ok": true, "via": via})
 }
 
 // handleLogout asks for a toss, so what you wrote goes out, and logs out.

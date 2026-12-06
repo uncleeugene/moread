@@ -18,6 +18,8 @@ type Searcher interface {
 	Sync() error
 	// Available reports whether there is any index to search.
 	Available() bool
+	// Forget takes deleted messages out of the index.
+	Forget(ids []int64) error
 }
 
 // Available: an open index can be searched.
@@ -101,6 +103,19 @@ func (a *Auto) Sync() error {
 		return err
 	}
 	return own.Sync()
+}
+
+// Forget takes deleted messages out of moread's own index, if it is open.
+// The tosser's index cannot be changed by moread; its results are joined
+// with the messages, which drops the deleted ones.
+func (a *Auto) Forget(ids []int64) error {
+	a.mu.Lock()
+	own := a.own
+	a.mu.Unlock()
+	if own == nil {
+		return nil
+	}
+	return own.Forget(ids)
 }
 
 func (a *Auto) Search(q string, areaID int64, limit int) ([]Hit, error) {

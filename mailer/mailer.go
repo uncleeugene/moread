@@ -209,6 +209,17 @@ func (c *Client) Call(ctx context.Context, address string) error {
 	return c.request(ctx, http.MethodPost, "/api/control", map[string]string{"action": "call_now", "address": address}, nil)
 }
 
+// Poll puts a poll for a system in the outbound, with a flavor (crash,
+// normal, direct, hold; "" is crash), and has the mailer look at it.
+func (c *Client) Poll(ctx context.Context, address, flavor string) error {
+	return c.request(ctx, http.MethodPost, "/api/control", map[string]string{"action": "queue_poll", "address": address, "flavor": flavor}, nil)
+}
+
+// Scan has the mailer look at its outbound now.
+func (c *Client) Scan(ctx context.Context) error {
+	return c.request(ctx, http.MethodPost, "/api/control", map[string]string{"action": "force_scan"}, nil)
+}
+
 // Event is something the mailer did.
 type Event struct {
 	Type string          `json:"type"`

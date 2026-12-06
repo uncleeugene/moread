@@ -38,8 +38,18 @@ what you write to motoss to send.
   when motoss's index comes or goes.
 - Reply in another area (Shift+R, GoldED's move-reply): pick the area,
   and the reply says where the original was posted.
-- Keyboard first: ←/→ between messages, Space to read on, R to reply,
-  N to reply by netmail, E for a new message, ? for all keys.
+- Deletes any message, yours or anyone's (Del, or ⌫ on a Mac), and many
+  at once: Ctrl/⌘+click and Shift+click select messages, Shift+←/→
+  extends, `*` selects everything the filter shows, and the bar above
+  the list marks them read or unread, adds every message from the same
+  sender, or deletes them. A flood of a thousand messages goes with a
+  filter, `*` and Del.
+- Keyboard first: ←/→ between messages, Space to read on, `[`/`]` to the
+  previous/next area, Shift+`[`/`]` to the previous/next area with unread
+  mail, R to reply, N to reply by netmail, E for a new message, ? for all
+  keys. When areas with unread mail are scrolled out of the area list, a
+  bar at its edge says how many (click it to go there); the page's title
+  shows the unread total.
 - Two layouts: rows (the list above the message) and columns (areas, list
   and message side by side); by default columns on a wide window. L switches.
 - Light, dark and GoldED themes; the GoldED one follows gossiped's colours
@@ -67,6 +77,14 @@ links, with a **Call** button each. If momail has named jobs (its `jobs`
 section), the dialog lists them too, with each one's last run and a **Run**
 button. This needs a momail that runs the tosser as a job (its `tosser`
 section) and has `/api/stream`.
+
+**The Toss button** can do more than toss: `toss_button` in the
+configuration gives it a label and steps, run in order (`toss`,
+`run JOB`, `call ADDRESS`, `poll ADDRESS [FLAVOR]`, `scan`; all but `toss`
+need momail's API), for example `do: [toss, "poll 2:5083/444"]` to fetch
+mail from your uplink as well. The Mailer dialog can change it too; that
+is kept in the data folder (`moread-settings.json`) and wins until you
+reset it there. Logging out and saving always just toss.
 
 **Asking for a toss without momail's API.** moread creates a semaphore file, the **poke flag**
 (`flags.poke` in `moread.yaml`), when you log out, when you press

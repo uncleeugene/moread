@@ -283,6 +283,24 @@ func (x *Index) sweep() error {
 	return tx.Commit()
 }
 
+// Forget takes deleted messages out of the index at once, rather than at
+// the next sweep.
+func (x *Index) Forget(ids []int64) error {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	tx, err := x.db.Begin()
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	for _, id := range ids {
+		if _, err := tx.Exec(`DELETE FROM msg WHERE rowid = ?`, id); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
+}
+
 func (x *Index) put(tx *sql.Tx, r store.IndexRow) error {
 	dec := func(b []byte) string { return x.dec(b, r.Charset, r.AreaCharset) }
 	var body strings.Builder

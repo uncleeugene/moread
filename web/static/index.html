@@ -79,7 +79,9 @@
   </header>
 
   <nav id="sidebar" class="sidebar" aria-label="Areas">
+    <button id="areas-up" class="more-unread" hidden></button>
     <div id="areas" class="areas" tabindex="0"></div>
+    <button id="areas-down" class="more-unread" hidden></button>
     <div class="origin-foot">
       <div id="foot-tear" class="tear"></div>
       <div id="foot-origin" class="orig"></div>
@@ -91,6 +93,15 @@
       <div class="list-head">
         <span class="c-num">#</span><span class="c-from">From</span><span class="c-to">To</span>
         <span class="c-subj">Subject</span><span class="c-date">Date</span>
+      </div>
+      <div id="pick-bar" class="pick-bar" hidden>
+        <span id="pick-count"></span>
+        <button class="btn" data-pick="read" title="Mark the selected read">Read</button>
+        <button class="btn" data-pick="unread" title="Mark the selected unread">Unread</button>
+        <button class="btn" data-pick="sender" title="Select every message shown from this message's sender">Same sender</button>
+        <button class="btn danger" data-pick="delete" title="Delete the selected (Del)">Delete</button>
+        <div class="spacer"></div>
+        <button class="btn" data-pick="clear" title="Clear the selection (Esc)">Clear</button>
       </div>
       <div id="list" class="list" tabindex="0">
         <div id="list-spacer" class="list-spacer"></div>
@@ -121,7 +132,7 @@
             <button class="btn" data-act="mark" title="Mark (M)" id="btn-mark">☆</button>
             <button class="btn" data-act="kludges" title="Show kludges (V)">⌥</button>
             <button class="btn" data-act="edit" title="Edit unsent message (Shift+E)" id="btn-edit" hidden>✎ Edit</button>
-            <button class="btn danger" data-act="delete" title="Delete unsent message" id="btn-delete" hidden>Delete</button>
+            <button class="btn danger" data-act="delete" title="Delete (Del)" id="btn-delete">Delete</button>
           </div>
           <dl class="hdr">
             <dt>From</dt><dd><span id="v-from" class="name"></span> <span id="v-faddr" class="addr"></span><span id="v-date" class="date"></span></dd>
@@ -206,6 +217,24 @@
   <section><h3>Sessions</h3><div id="md-sessions"></div></section>
   <section><h3>Waiting to go out</h3><div id="md-queue"></div></section>
   <section><h3>Links</h3><div id="md-links"></div></section>
+  <section>
+    <h3>The toss button</h3>
+    <form id="tb-form" class="tb-form" autocomplete="off">
+      <label class="field"><span>Label</span><input id="tb-label" maxlength="40" spellcheck="false"></label>
+      <label class="field"><span>Steps, one a line, in order</span>
+        <textarea id="tb-do" rows="3" spellcheck="false"></textarea></label>
+      <p class="muted tb-help"><code>toss</code> the tosser · <code>run JOB</code> one of the mailer's jobs ·
+        <code>call ADDRESS</code> call now · <code>poll ADDRESS [crash|normal|direct|hold]</code> queue a poll ·
+        <code>scan</code> look at the outbound now</p>
+      <p id="tb-known" class="muted tb-help"></p>
+      <p id="tb-from" class="muted tb-help"></p>
+      <p id="tb-error" class="error"></p>
+      <div class="dialog-actions">
+        <button type="button" id="tb-reset" class="btn">Back to the configuration's</button>
+        <button type="submit" class="btn primary">Save</button>
+      </div>
+    </form>
+  </section>
 </dialog>
 
 <dialog id="password-dialog" class="help">
@@ -235,7 +264,8 @@
     <div><kbd>Space</kbd></div><div>scroll, then next unread message</div>
     <div><kbd>↑</kbd> <kbd>↓</kbd> <kbd>PgUp</kbd> <kbd>PgDn</kbd></div><div>scroll the message</div>
     <div><kbd>Home</kbd> <kbd>End</kbd> or <kbd>&lt;</kbd> <kbd>&gt;</kbd></div><div>first / last message</div>
-    <div><kbd>[</kbd> <kbd>]</kbd></div><div>previous / next area with unread mail</div>
+    <div><kbd>[</kbd> <kbd>]</kbd></div><div>previous / next area</div>
+    <div><kbd>Shift+[</kbd> <kbd>Shift+]</kbd></div><div>previous / next area with unread mail</div>
     <div><kbd>A</kbd></div><div>go to the area list (<kbd>Enter</kbd> opens)</div>
     <div><kbd>P</kbd> <kbd>C</kbd></div><div>go to the original / to the first reply</div>
     <div><kbd>E</kbd> or <kbd>Ins</kbd></div><div>new message</div>
@@ -248,8 +278,13 @@
     <div><kbd>U</kbd></div><div>mark unread</div>
     <div><kbd>Shift+C</kbd></div><div>mark the whole area read (catch up)</div>
     <div><kbd>V</kbd></div><div>show / hide kludges and SEEN-BY</div>
-    <div><kbd>Shift+S</kbd></div><div>ask the tosser to run now (it also runs when you log out)</div>
-    <div><kbd>Shift+M</kbd></div><div>the mailer: sessions, the tosser, call a link</div>
+    <div><kbd>Del</kbd> <kbd>⌫</kbd></div><div>delete the message, or the selected ones</div>
+    <div><kbd>Ctrl</kbd>/<kbd>⌘</kbd>+click</div><div>select a message, or unselect it</div>
+    <div><kbd>Shift</kbd>+click, <kbd>Shift+←</kbd> <kbd>Shift+→</kbd></div><div>select a run of messages</div>
+    <div><kbd>*</kbd></div><div>select every message shown (filter first to pick a flood)</div>
+    <div><kbd>Esc</kbd> with a selection</div><div>clear the selection</div>
+    <div><kbd>Shift+S</kbd></div><div>the toss button: ask the tosser to run now, or what you set it to do (it also tosses when you log out)</div>
+    <div><kbd>Shift+M</kbd></div><div>the mailer: sessions, the tosser, call a link, set up the toss button</div>
     <div><kbd>T</kbd></div><div>threads: replies under the message they answer</div>
     <div><kbd>X</kbd></div><div>collapse / expand the thread (or click ▾ ▸)</div>
     <div><kbd>L</kbd></div><div>layout: auto, rows (list above the message), columns</div>
