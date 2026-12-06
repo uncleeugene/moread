@@ -130,8 +130,25 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
     sessions since 0.6.2-alpha (and is gone from
     `~/fido/momail/config.yaml`, kept as `config.yaml.bak`). The old
     `session.log` can then be deleted.
-- **momail: TLS, smaller things.**
-  - Maybe: refuse plain incoming sessions from links known to do TLS.
+- **momail: refuse plain sessions from links that call over TLS.** Today
+  a link that calls in over TLS can still call (or be impersonated) plain
+  at 24554, and momail hands it its mail unencrypted: TLS on calls out is
+  never downgraded, on calls in it is. To do:
+  - Remember, per link, that it called in over TLS in a password-checked
+    session (`momail-tls.json`, next to the learned port and pin).
+  - From then on refuse a plain incoming session from that address, once
+    it gives its address (M_ADR), before any files: "call over TLS on
+    port N" in M_ERR and the log. A per-link setting too, for links
+    configured to call over TLS (`tls_incoming: required`), and `off`
+    to never refuse.
+  - No lock-out: momail's first M_NUL already announces `BINKPS:<port>`
+    before the refusal, so a momail that forgot our TLS learns it again
+    and calls over TLS next time. binkd and other mailers never call in
+    over TLS, so they are never refused unless configured.
+  - Dashboard: show "calls in over TLS" in the TLS column; Forget TLS
+    forgets it too.
+  - Tests with two momails: TLS call in, then a plain one refused, then
+    the caller recovering by itself.
 - **motoss: the first search index build is silent and blocks a toss.**
   With `search_index: true` (on in monode's examples), the
   first run on an unindexed base indexes every message in one go, inside
@@ -207,7 +224,8 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   re-read when edited (remove a pin to accept a new certificate).
 - TLS shown in the session summary, history and dashboard.
 - Tested between two momails over real sockets, race detector clean.
-  Open ends: see "Try on the node" and "momail: TLS, smaller things".
+  Open ends: see "Try on the node" and "momail: refuse plain sessions
+  from links that call over TLS".
 
 ### Releases: motoss 0.4.1, momail 0.7.0-alpha, moread 0.6.2
 
