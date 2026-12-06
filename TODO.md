@@ -171,7 +171,12 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 - `toss_button: {label, do}` in the configuration, or set in the Mailer
   dialog (kept in `moread-settings.json` in data_dir, wins until reset).
   Steps map to momail's API: toss, run, call_now, queue_poll, force_scan.
-- Released as moread 0.6.0; monode builds it.
+- Released as moread 0.6.0. 0.6.1 fixed the selection bar in a narrow
+  list (columns layout), which ran under the message pane and hid Delete.
+- moread's `Dockerfile` had `VERSION=0.4.0` built in, so images from
+  0.5.0 and 0.6.0 called themselves 0.4.0. It now reports main.go's
+  version unless `VERSION` is given; monode passes `VERSION` with the tag
+  (it builds 0.6.1), and its momail image has bash.
 
 ### monode: the Docker setup in its own project
 
