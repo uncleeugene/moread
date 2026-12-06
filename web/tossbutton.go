@@ -14,7 +14,7 @@ import (
 	"time"
 
 	"github.com/uncleeugene/moread/config"
-	"github.com/uncleeugene/moread/mailer"
+	"github.com/uncleeugene/ftnkit/mailer"
 )
 
 // SettingsFile keeps what is set on the page and outlives a restart: for

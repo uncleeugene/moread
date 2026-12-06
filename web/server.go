@@ -13,9 +13,9 @@ import (
 	"sync/atomic"
 	"time"
 
-	"github.com/uncleeugene/moread/compose"
+	"github.com/uncleeugene/ftnkit/compose"
 	"github.com/uncleeugene/moread/config"
-	"github.com/uncleeugene/moread/mailer"
+	"github.com/uncleeugene/ftnkit/mailer"
 	"github.com/uncleeugene/moread/search"
 	"github.com/uncleeugene/moread/store"
 )

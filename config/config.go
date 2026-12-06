@@ -9,7 +9,7 @@ import (
 
 	"gopkg.in/yaml.v3"
 
-	"github.com/uncleeugene/moread/charset"
+	"github.com/uncleeugene/ftnkit/charset"
 	"github.com/uncleeugene/motoss/ftn"
 )
 

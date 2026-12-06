@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/uncleeugene/moread/mailer"
+	"github.com/uncleeugene/ftnkit/mailer"
 	"github.com/uncleeugene/motoss/ftn"
 )
 
