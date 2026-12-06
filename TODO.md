@@ -48,21 +48,6 @@ Known limits compared with the SQLite base: no per-message read state that
 other programs see, no atomic writes (a crash mid-write can damage a
 Squish area, as with any Squish editor), slower on very large areas.
 
-## Waiting for releases
-
-Done but not released; release in this order when the rest is ready:
-
-1. **motoss**: message base format 1.1 (indexes on `reply_to_id` and
-   `copy_of_id`; deleting was a full table scan per message, 0.5 s each
-   on 400 MB, now 1000 in 0.15 s). On branch `fix/delete-indexes`, not
-   merged yet. Opening a 1.0 base upgrades it (0.7 s on 400 MB).
-2. **momail**: Tor and I2P (merged, PR #19). Then bump monode's
-   `MOMAIL_VERSION`: monode's README already has the Tor and I2P section
-   and `node.reference.yaml` the settings, which the released 0.6.3-alpha
-   rejects (`tor_proxy` is an unknown key).
-3. **moread** and **monode**: move to the new motoss (`go.mod`,
-   `MOTOSS_VERSION`).
-
 ## momail: BinkP over TLS
 
 Decided (research 2026-12-06): no standard exists, but the mailers that
@@ -186,11 +171,10 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   existing schedules, or warns once and does messages only. Update the
   docs that mention it (monode's `node.reference.yaml` and examples, which
   schedule `motoss purge` nightly, and motoss's README).
-- **Deleting on the real base** works but was slow: the missing indexes,
-  fixed in motoss (see Waiting for releases). Until then the node can
-  create them by hand (`CREATE INDEX messages_reply_to ...`, see
-  motoss's spec, Section 5). Try again after the release; if one
-  transaction per message is still slow, add a batch delete to motoss.
+- **Deleting on the real base** was slow (missing indexes), fixed in
+  motoss 0.4.1 / moread 0.6.2. Try again on the node after upgrading;
+  if one transaction per message is still slow, add a batch delete to
+  motoss.
 - **Selection in thread view.** `*` selects collapsed threads' messages
   too (they match the filter); Shift ranges cover only what is shown.
   Consider whether that is what one expects.
@@ -203,7 +187,17 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
 
 ## Done
 
-### momail over Tor and I2P (not released yet)
+### Releases: motoss 0.4.1, momail 0.7.0-alpha, moread 0.6.2
+
+- motoss 0.4.1: message base format 1.1, indexes on `reply_to_id` and
+  `copy_of_id` (deleting was a full table scan per message). Opening a
+  1.0 base upgrades it. moread 0.6.2 uses it (it was still on motoss
+  0.3.1).
+- momail 0.7.0-alpha: Tor and I2P (below).
+- monode builds all three; its tests load the proxy settings with momail
+  0.7.0-alpha.
+
+### momail over Tor and I2P (momail 0.7.0-alpha)
 
 - Calls to `.onion` / `.i2p` hosts go through `tor_proxy` / `i2p_proxy`
   (SOCKS5, the proxy resolves the name); a link's `proxy` (tor, i2p, none,
