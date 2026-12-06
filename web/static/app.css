@@ -246,11 +246,13 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
 .row.picked.sel { background: var(--sel); }
 .list-rows { user-select: none; }
 .pick-bar {
-    display: flex; align-items: center; gap: 6px; padding: 4px 12px; font-size: 13px;
+    display: flex; flex-wrap: wrap; align-items: center; gap: 6px; padding: 4px 12px; font-size: 13px;
+    min-width: 0; overflow: hidden;
     background: var(--surface-2); border-bottom: 1px solid var(--border);
 }
 .pick-bar[hidden] { display: none; }
-.pick-bar #pick-count { font-weight: 600; margin-right: 6px; }
+.pick-bar #pick-count { font-weight: 600; margin-right: 6px; white-space: nowrap; }
+.pick-bar .btn { white-space: nowrap; }
 .pick-bar .btn { padding: 2px 10px; font-size: 12px; }
 .pick-bar .spacer { flex: 1; }
 .tb-form .field { display: block; margin-bottom: 6px; }
