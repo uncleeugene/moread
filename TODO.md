@@ -69,8 +69,6 @@ Squish area, as with any Squish editor), slower on very large areas.
   2 seconds for the file being moved; switch to a progress event on
   momail's `/api/stream` once momail has one (momail's TODO).
 - **For avocado:** accept (and ignore) the `bbs` section in `node.yaml`.
-- **ftnkit by version:** moread requires ftnkit by commit; switch to
-  v0.1.0 once it is tagged (ftnkit's TODO).
 - **TestDeleteMany fails under `-race`:** deleting 1001 messages takes
   longer than the test server's 2-second write timeout with the race
   detector on (EOF on the delete request). Passes without `-race`.
@@ -84,7 +82,7 @@ Squish area, as with any Squish editor), slower on very large areas.
 
 `charset`, `compose` and `mailer` now live in
 [ftnkit](https://github.com/uncleeugene/ftnkit), so that avocado can use
-them without fetching moread.
+them without fetching moread. moread requires ftnkit v0.1.0.
 
 ### Deleting, selecting, area keys, the Toss button (moread 0.6.0)
 
