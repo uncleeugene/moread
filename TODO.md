@@ -131,9 +131,6 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
     `~/fido/momail/config.yaml`, kept as `config.yaml.bak`). The old
     `session.log` can then be deleted.
 - **momail: TLS, smaller things.**
-  - momail announces `tls_port` as it is: behind a port mapping that
-    changes the number, others learn the wrong port. A
-    `tls_announce_port`, if anyone needs it.
   - Maybe: refuse plain incoming sessions from links known to do TLS.
 - **motoss: the first search index build is silent and blocks a toss.**
   With `search_index: true` (on in monode's examples), the
@@ -170,6 +167,14 @@ or two more; Hydra, a few; the scheduler and nodelist side, one or two.
   configs otherwise get made-up hosts and passwords.
 
 ## Done
+
+### momail: `tls_announce_port` (main, unreleased)
+
+- The TLS port momail announces, for one reached at another number (a
+  port mapping, a router forwarding 443); `-1` announces nothing (momail
+  still answers TLS, other momails call it plain unless told). Default
+  0: `tls_port`. The start-up log says what is announced. momail #22.
+- After the release: document it in monode's `node.reference.yaml`.
 
 ### momail: TLS on the dashboard's Links tab (momail 0.8.1-alpha; monode builds it)
 
