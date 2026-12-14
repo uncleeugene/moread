@@ -87,6 +87,46 @@ func (s *Server) decoder(msgCharset string, area *store.AreaInfo) func([]byte) s
 	return func(b []byte) string { return charset.Decode(b, name, s.cfg.Charset) }
 }
 
+// charsets are the character sets the reader and the editor offer to
+// choose by hand, most used in FidoNet first.
+var charsets = []string{"CP866", "CP1251", "KOI8-R", "KOI8-U", "CP437", "CP850", "CP852", "LATIN-1", "LATIN-2", "UTF-8"}
+
+// autoCharset names the character set decoder takes for a message, for
+// showing: unknown and unsaid ones as the configured one.
+func (s *Server) autoCharset(msgCharset string, area *store.AreaInfo) string {
+	name := msgCharset
+	if name == "" && area != nil {
+		name = area.DefaultCharset
+	}
+	if name = charset.Resolve(name, s.cfg.Charset); name == "" || !charset.Known(name) {
+		name = s.cfg.Charset
+	}
+	return charset.Ident(name)
+}
+
+// viewDecoder is decoder, or with a charset chosen by hand (the request's
+// "charset", which must be known) that one instead.
+func (s *Server) viewDecoder(r *http.Request, msgCharset string, area *store.AreaInfo) (func([]byte) string, error) {
+	if c := strings.TrimSpace(r.URL.Query().Get("charset")); c != "" {
+		if !charset.Known(c) {
+			return nil, fmt.Errorf("charset %q is not known", c)
+		}
+		return func(b []byte) string { return charset.Decode(b, c, c) }, nil
+	}
+	return s.decoder(msgCharset, area), nil
+}
+
+// writeCharset is the character set new messages in an area are written
+// in: the area's, else the configured one, with IBMPC as the local DOS
+// codepage.
+func (s *Server) writeCharset(a *store.AreaInfo) string {
+	cs := a.DefaultCharset
+	if cs == "" {
+		cs = s.cfg.Charset
+	}
+	return charset.Resolve(cs, s.cfg.Charset)
+}
+
 func unix(t time.Time) int64 {
 	if t.IsZero() {
 		return 0
@@ -114,6 +154,8 @@ func (s *Server) handleMe(w http.ResponseWriter, r *http.Request) {
 		"poke":      s.cfg.Flags.Poke != "" || s.mailer != nil,
 		"mailer":    s.mailer != nil,
 		"toss":      s.tossButtonJSON(),
+		"charset":   charset.Ident(s.cfg.Charset),
+		"charsets":  charsets,
 		// The page offers "Change password" unless it is in moread.yaml.
 		"password_in_config": s.cfg.PasswordHash != "",
 	})
@@ -129,15 +171,17 @@ type areaJSON struct {
 	Group       string `json:"group"`
 	AKA         string `json:"aka"`
 	Charset     string `json:"charset"`
+	WriteCs     string `json:"write_charset"`
 	ReadOnly    bool   `json:"read_only"`
 	Count       int    `json:"count"`
 	Unread      int    `json:"unread"`
 	LastID      int64  `json:"last_id"`
 }
 
-func toAreaJSON(a store.AreaInfo) areaJSON {
+func (s *Server) toAreaJSON(a store.AreaInfo) areaJSON {
 	return areaJSON{ID: a.ID, Tag: a.Tag, Kind: string(a.Kind), Description: a.Description, Group: a.Group,
-		AKA: a.AKA, Charset: a.DefaultCharset, ReadOnly: a.ReadOnly, Count: a.Count, Unread: a.Unread, LastID: a.LastID}
+		AKA: a.AKA, Charset: a.DefaultCharset, WriteCs: charset.Ident(s.writeCharset(&a)),
+		ReadOnly: a.ReadOnly, Count: a.Count, Unread: a.Unread, LastID: a.LastID}
 }
 
 func (s *Server) handleAreas(w http.ResponseWriter, r *http.Request) {
@@ -148,7 +192,7 @@ func (s *Server) handleAreas(w http.ResponseWriter, r *http.Request) {
 	}
 	out := make([]areaJSON, 0, len(areas))
 	for _, a := range areas {
-		out = append(out, toAreaJSON(a))
+		out = append(out, s.toAreaJSON(a))
 	}
 	writeJSON(w, out)
 }
@@ -192,7 +236,7 @@ func (s *Server) handleAreaMessages(w http.ResponseWriter, r *http.Request) {
 			ReplyTo: m.ReplyToID, Unsent: m.State == msgbase.LocalNew, Attr: m.Attr,
 		})
 	}
-	writeJSON(w, map[string]any{"area": toAreaJSON(*area), "messages": out})
+	writeJSON(w, map[string]any{"area": s.toAreaJSON(*area), "messages": out})
 }
 
 func (s *Server) handleAreaRead(w http.ResponseWriter, r *http.Request) {
@@ -237,6 +281,7 @@ type messageJSON struct {
 	ReplyTo  int64      `json:"reply_to"`
 	Replies  []int64    `json:"replies"`
 	Charset  string     `json:"charset"`
+	AutoAs   string     `json:"auto_as"` // the charset it is read in unless one is chosen
 	FromLink string     `json:"from_link,omitempty"`
 	OrigArea string     `json:"orig_area,omitempty"`
 	Reason   string     `json:"reason,omitempty"`
@@ -305,7 +350,11 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err)
 		return
 	}
-	dec := s.decoder(m.Charset, area)
+	dec, err := s.viewDecoder(r, m.Charset, area)
+	if err != nil {
+		httpError(w, http.StatusBadRequest, err.Error())
+		return
+	}
 	out := messageJSON{
 		ID: m.ID, AreaID: m.AreaID, AreaTag: area.Tag, AreaKind: string(area.Kind),
 		From: dec(m.From), To: dec(m.To), Subject: dec(m.Subject),
@@ -313,7 +362,7 @@ func (s *Server) handleMessage(w http.ResponseWriter, r *http.Request) {
 		Date: unix(m.WrittenAt), TZ: m.TZOffset, Arrived: unix(m.ArrivedAt),
 		Attr: m.Attr, State: string(m.State), Exported: unix(m.ExportedAt),
 		MsgID: m.MsgID, Reply: m.Reply, ReplyTo: m.ReplyToID, Replies: replies,
-		Charset: m.Charset, FromLink: m.FromLink, OrigArea: m.OrigArea, Reason: m.Reason,
+		Charset: m.Charset, AutoAs: s.autoCharset(m.Charset, area), FromLink: m.FromLink, OrigArea: m.OrigArea, Reason: m.Reason,
 		Read: flags&msgbase.FlagRead != 0, Marked: flags&msgbase.FlagMarked != 0,
 	}
 	if out.Replies == nil {
@@ -524,6 +573,8 @@ type draftJSON struct {
 	Crash    bool  `json:"crash"`
 	Hold     bool  `json:"hold"`
 	KillSent bool  `json:"kill_sent"`
+	// Charset is one chosen by hand; "" writes in the area's.
+	Charset string `json:"charset"`
 }
 
 // originalBody is the text of a message for quoting or forwarding: body
@@ -612,7 +663,11 @@ func (s *Server) handleDraft(w http.ResponseWriter, r *http.Request) {
 	vars := compose.Vars{CName: s.cfg.Name, CAddr: from.String(), Pseudo: d.To, DName: d.To, Now: time.Now(), OEcho: target.Tag}
 	tmode := compose.New
 	if orig != nil {
-		dec := s.decoder(orig.Charset, origArea)
+		dec, err := s.viewDecoder(r, orig.Charset, origArea)
+		if err != nil {
+			httpError(w, http.StatusBadRequest, err.Error())
+			return
+		}
 		vars.OName, vars.OAddr, vars.ODate = dec(orig.From), orig.OrigAddr, orig.WrittenAt
 		if orig.TZOffset != nil {
 			vars.ODate = orig.WrittenAt.In(time.FixedZone("", *orig.TZOffset*60))
@@ -654,6 +709,7 @@ type saveRequest struct {
 	Crash    bool   `json:"crash"`
 	Hold     bool   `json:"hold"`
 	KillSent bool   `json:"kill_sent"`
+	Charset  string `json:"charset"` // "": the area's
 }
 
 func (s *Server) handleSave(w http.ResponseWriter, r *http.Request) {
@@ -759,9 +815,13 @@ func (s *Server) save(w http.ResponseWriter, req saveRequest, old *msgbase.Messa
 			return
 		}
 	}
-	cs := area.DefaultCharset
-	if cs == "" {
-		cs = s.cfg.Charset
+	cs := s.writeCharset(area)
+	if c := strings.TrimSpace(req.Charset); c != "" {
+		if !charset.Known(c) {
+			httpError(w, http.StatusBadRequest, fmt.Sprintf("charset %q is not known", c))
+			return
+		}
+		cs = charset.Resolve(c, s.cfg.Charset)
 	}
 	fromName := strings.TrimSpace(req.From)
 	if fromName == "" {
@@ -879,6 +939,11 @@ func (s *Server) handleEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	if origin == "" {
 		d.Origin = s.cfg.Origin
+	}
+	// Written in another charset than the area's: chosen by hand, keep it.
+	// UTF-8 is also what text that did not fit falls back to; not that.
+	if c := charset.Ident(m.Charset); c != "" && c != "UTF-8" && c != charset.Ident(s.writeCharset(area)) {
+		d.Charset = c
 	}
 	writeJSON(w, d)
 }

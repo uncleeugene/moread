@@ -16,14 +16,18 @@ what you write to motoss to send.
   (ASCII art stays aligned), quotes coloured by level, the tearline and
   origin, and on request the kludges, SEEN-BY and PATH. Text is decoded from
   the message's CHRS, the area's default charset or your configured one, and
-  CP866's "Н" (0x8D) is never dropped.
+  CP866's "Н" (0x8D) is never dropped. `IBMPC` is read as your configured
+  DOS codepage (CP866), not CP437. A message that says the wrong charset can
+  be shown in another one, chosen next to the toolbar; replying quotes it as
+  shown, and the next message is back on Auto.
 - Threads: from a message to the one it answers, and to its replies. The
   thread view (T) puts every reply under the message it answers, drawn
   with box-drawing lines; threads are ordered by their newest message and
   can be collapsed (X).
 - Writes messages as GoldED does: a template (gossiped's `.tpl` works),
   quotes with initials (` EE> `, ` AB>> `), MSGID and REPLY, CHRS, TZUTC,
-  tearline and origin. Netmail gets INTL, FMPT and TOPT, and the Pvt, Crash,
+  tearline and origin, in the area's charset or one chosen beside Save
+  (text that does not fit goes as UTF-8). Netmail gets INTL, FMPT and TOPT, and the Pvt, Crash,
   Hold and Kill/Sent flags. With motoss's nodelist index it suggests
   addresses as you type a sysop's name.
 - Keeps read marks and last-read positions in the base, per reader, as the

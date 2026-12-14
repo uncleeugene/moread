@@ -77,6 +77,17 @@ Squish area, as with any Squish editor), slower on very large areas.
 
 ## Done
 
+### CHRS IBMPC (ftnkit v0.1.1)
+
+Messages marked `IBMPC 2` were read as CP437 and showed as box-drawing
+garbage. ftnkit now reads IBMPC as the configured DOS codepage (CP866
+by default), and moread writes to an IBMPC area in it too.
+
+A charset picker in the message toolbar shows one message in another
+charset (Auto by default, not remembered; a reply quotes it as shown),
+and one in the editor writes in a charset other than the area's (kept
+when an unsent message is edited).
+
 ### The `bbs` section (node configuration 1.1, moread 0.6.4)
 
 moread accepts avocado's `bbs` section in `node.yaml` and leaves it alone
