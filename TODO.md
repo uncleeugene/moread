@@ -77,7 +77,7 @@ Squish area, as with any Squish editor), slower on very large areas.
 
 ## Done
 
-### CHRS IBMPC (ftnkit v0.1.1)
+### CHRS IBMPC and charset pickers (moread 0.7.0, monode builds it)
 
 Messages marked `IBMPC 2` were read as CP437 and showed as box-drawing
 garbage. ftnkit now reads IBMPC as the configured DOS codepage (CP866
