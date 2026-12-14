@@ -763,6 +763,7 @@ func (s *Server) save(w http.ResponseWriter, req saveRequest, old *msgbase.Messa
 	if cs == "" {
 		cs = s.cfg.Charset
 	}
+	cs = charset.Resolve(cs, s.cfg.Charset) // IBMPC: the local DOS codepage
 	fromName := strings.TrimSpace(req.From)
 	if fromName == "" {
 		fromName = s.cfg.Name
