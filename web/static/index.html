@@ -130,6 +130,7 @@
             <button class="btn" data-act="movereply" title="Reply in another area (Shift+R)">⇄ Reply in…</button>
             <button class="btn" data-act="forward" title="Forward (F)">↪ Forward</button>
             <button class="btn" data-act="mark" title="Mark (M)" id="btn-mark">☆</button>
+            <select id="v-cs" class="cs-pick" title="Charset the message is shown in"></select>
             <button class="btn" data-act="kludges" title="Show kludges (V)">⌥</button>
             <button class="btn" data-act="edit" title="Edit unsent message (Shift+E)" id="btn-edit" hidden>✎ Edit</button>
             <button class="btn danger" data-act="delete" title="Delete (Del)" id="btn-delete">Delete</button>
@@ -180,6 +181,7 @@
           <div class="compose-actions">
             <span id="c-pos" class="muted"></span>
             <div class="spacer"></div>
+            <select id="c-cs" class="cs-pick" title="Charset the message is written in"></select>
             <button type="button" id="c-cancel" class="btn">Cancel <kbd>Esc</kbd></button>
             <button type="submit" class="btn primary">Save <kbd>Ctrl+Enter</kbd></button>
           </div>

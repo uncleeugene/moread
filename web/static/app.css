@@ -296,6 +296,8 @@ input:focus, select:focus, textarea:focus, .list:focus-visible, .areas:focus-vis
 .msg-toolbar .btn { padding: 3px 9px; font-size: 13px; }
 .pos { font: 12px var(--mono); color: var(--text-2); }
 .attrs { display: inline-flex; gap: 4px; }
+.cs-pick { width: auto; font-family: var(--mono); font-size: .85em; padding: 2px 4px; }
+.cs-pick.on { color: var(--mark); border-color: var(--mark); }
 .attr {
     font: 600 10px var(--ui-font); text-transform: uppercase; letter-spacing: .04em;
     padding: 1px 6px; border-radius: 4px; background: var(--hover); color: var(--text-2);

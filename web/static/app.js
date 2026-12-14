@@ -800,10 +800,11 @@ function showEmptyView() {
     $('#view-empty').hidden = false;
 }
 
-async function loadMessage(id) {
+async function loadMessage(id, cs = '') {
     const token = ++state.loadToken;
-    const m = await api(`/api/messages/${id}`);
+    const m = await api(`/api/messages/${id}${cs ? '?charset=' + encodeURIComponent(cs) : ''}`);
     if (token !== state.loadToken) return; // a newer choice won
+    m.viewCs = cs; // chosen by hand for this message only; '' is Auto
     state.msg = m;
     renderMessage(m);
     if (!m.read) {
@@ -860,6 +861,7 @@ function renderMessage(m) {
     $('#btn-mark').textContent = m.marked ? '★' : '☆';
     $('#btn-mark').classList.toggle('on', m.marked);
     $('#btn-edit').hidden = m.state !== 'local';
+    fillCharsets($('#v-cs'), `Auto (${m.auto_as})`, m.viewCs);
 
     const thread = $('#v-thread');
     thread.replaceChildren();
@@ -894,6 +896,27 @@ function renderMessage(m) {
     body.replaceChildren(frag);
     body.scrollTop = 0;
 }
+
+// fillCharsets fills a charset picker: first the default ('' value),
+// labelled, then every charset the server knows.
+function fillCharsets(sel, label, value) {
+    const first = el('option', null, label);
+    first.value = '';
+    sel.replaceChildren(first, ...(state.me.charsets || []).map((c) => {
+        const o = el('option', null, c);
+        o.value = c;
+        return o;
+    }));
+    sel.value = value || '';
+    sel.classList.toggle('on', !!value);
+}
+
+$('#v-cs').addEventListener('change', () => {
+    const m = state.msg;
+    if (!m) return;
+    run(() => loadMessage(m.id, $('#v-cs').value));
+    $('#v-body').focus();
+});
 
 $('#v-thread').addEventListener('click', (e) => {
     const a = e.target.closest('a[data-goto]');
@@ -1102,6 +1125,7 @@ async function openCompose(mode, opts = {}) {
     if (mode !== 'new') {
         if (!state.msg) return;
         q.set('orig', state.msg.id);
+        if (state.msg.viewCs) q.set('charset', state.msg.viewCs);
     }
     if (opts.netmail) q.set('netmail', '1');
     else {
@@ -1154,6 +1178,7 @@ async function openCompose(mode, opts = {}) {
     $('#c-crash').checked = d.crash;
     $('#c-hold').checked = d.hold;
     $('#c-ks').checked = d.kill_sent;
+    composeCharsets(d.charset);
     $('#c-node').textContent = '';
     $('#c-suggest').hidden = true;
     setComposeArea(areaById(d.area_id) || { kind: d.netmail ? 'netmail' : 'echo', aka: d.from_addr }, true);
@@ -1199,7 +1224,19 @@ function closeCompose(force) {
 
 $('#compose').addEventListener('input', () => { state.dirty = true; });
 $('#c-cancel').addEventListener('click', () => closeCompose());
-$('#c-area').addEventListener('change', () => setComposeArea(areaById(Number($('#c-area').value))));
+$('#c-area').addEventListener('change', () => {
+    setComposeArea(areaById(Number($('#c-area').value)));
+    composeCharsets($('#c-cs').value);
+});
+
+// composeCharsets fills the editor's charset picker; its default is the
+// area's charset.
+function composeCharsets(value) {
+    const a = areaById(Number($('#c-area').value));
+    const cs = (a && a.write_charset) || state.me.charset || 'CP866';
+    fillCharsets($('#c-cs'), `Area (${cs})`, value);
+}
+$('#c-cs').addEventListener('change', () => $('#c-cs').classList.toggle('on', !!$('#c-cs').value));
 $('#c-faddr').addEventListener('change', () => { $('#c-oaddr').textContent = `(${$('#c-faddr').value})`; });
 $('#btn-new').addEventListener('click', () => run(() => openCompose('new')));
 
@@ -1224,6 +1261,7 @@ async function saveCompose() {
         crash: $('#c-crash').checked,
         hold: $('#c-hold').checked,
         kill_sent: $('#c-ks').checked,
+        charset: $('#c-cs').value,
     };
     if (!req.subject.trim() && !confirm('Send without a subject?')) return;
     const res = d.edit_id

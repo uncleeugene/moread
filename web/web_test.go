@@ -1102,3 +1102,117 @@ func TestSharedSearch(t *testing.T) {
 		t.Errorf("search with no index: %v", err)
 	}
 }
+
+func koi8(s string) []byte {
+	b, err := charmap.KOI8R.NewEncoder().Bytes([]byte(s))
+	if err != nil {
+		panic(err)
+	}
+	return b
+}
+
+// TestCharsetChoice: CHRS IBMPC is read and written as CP866, and a
+// charset chosen by hand decodes a mislabelled message, quotes it, and
+// writes a new one.
+func TestCharsetChoice(t *testing.T) {
+	f := setup(t)
+	f.login()
+
+	ibm := &msgbase.Area{Tag: "RU.IBMPC", Kind: msgbase.Echo, DefaultCharset: "IBMPC", CreatedAt: time.Now()}
+	if err := f.base.CreateArea(ibm); err != nil {
+		t.Fatal(err)
+	}
+	add := func(area int64, cs string, subj, body []byte) int64 {
+		m := &msgbase.Message{
+			AreaID: area, From: []byte("Ivan Petrov"), To: []byte("All"), Subject: subj,
+			OrigAddr: "2:5020/1", WrittenAt: time.Now(), Charset: cs, State: msgbase.Received,
+			Text: append([]byte("\x01CHRS: "+cs+" 2\r"), append(body, '\r')...), MsgID: "2:5020/1 " + cs,
+		}
+		if err := f.base.Add(m); err != nil {
+			t.Fatal(err)
+		}
+		return m.ID
+	}
+	ibmID := add(ibm.ID, "IBMPC", cp866("Тема"), cp866("Внешнее ПЗУ"))
+	// Says CP866, is KOI8-R.
+	koiID := add(f.echoID, "CP866", koi8("Тема"), koi8("Привет из Linux"))
+
+	var me struct {
+		Charset  string
+		Charsets []string
+	}
+	f.do("GET", "/api/me", nil, &me, false)
+	if me.Charset != "CP866" || len(me.Charsets) == 0 || me.Charsets[0] != "CP866" {
+		t.Errorf("me: %+v", me)
+	}
+	var areas []areaJSON
+	f.do("GET", "/api/areas", nil, &areas, false)
+	for _, a := range areas {
+		if a.ID == ibm.ID && a.WriteCs != "CP866" {
+			t.Errorf("IBMPC area writes in %q", a.WriteCs)
+		}
+	}
+
+	body := func(m messageJSON) string {
+		for _, l := range m.Lines {
+			if l.Kind == "body" {
+				return l.Text
+			}
+		}
+		return ""
+	}
+	var m messageJSON
+	f.do("GET", "/api/messages/"+itoa(ibmID), nil, &m, false)
+	if body(m) != "Внешнее ПЗУ" || m.Subject != "Тема" || m.AutoAs != "CP866" {
+		t.Errorf("IBMPC message: %q %q auto %q", body(m), m.Subject, m.AutoAs)
+	}
+
+	f.do("GET", "/api/messages/"+itoa(koiID), nil, &m, false)
+	if body(m) == "Привет из Linux" {
+		t.Fatal("the mislabelled message decoded right without a choice")
+	}
+	m = messageJSON{}
+	f.do("GET", "/api/messages/"+itoa(koiID)+"?charset=KOI8-R", nil, &m, false)
+	if body(m) != "Привет из Linux" || m.Subject != "Тема" || m.AutoAs != "CP866" {
+		t.Errorf("as KOI8-R: %q %q auto %q", body(m), m.Subject, m.AutoAs)
+	}
+	if code := f.do("GET", "/api/messages/"+itoa(koiID)+"?charset=NOSUCH", nil, nil, false); code != 400 {
+		t.Errorf("unknown charset: %d", code)
+	}
+
+	// A reply quotes it as it was shown.
+	var d draftJSON
+	f.do("GET", "/api/draft?mode=reply&orig="+itoa(koiID)+"&charset=KOI8-R", nil, &d, false)
+	if !strings.Contains(d.Body, "> Привет из Linux") || d.Subject != "Re: Тема" {
+		t.Errorf("reply draft: %q\n%s", d.Subject, d.Body)
+	}
+
+	// Writing: the IBMPC area in CP866, a chosen charset as chosen.
+	var saved struct{ ID int64 }
+	f.do("POST", "/api/messages", saveRequest{AreaID: ibm.ID, To: "All", Subject: "Тема", Body: "Текст"}, &saved, true)
+	got, _ := f.base.Get(saved.ID)
+	if got.Charset != "CP866" || !bytes.Contains(got.Text, cp866("Текст")) || !bytes.Contains(got.Text, []byte("\x01CHRS: CP866 2\r")) {
+		t.Errorf("IBMPC area message: %q %q", got.Charset, got.Text)
+	}
+	req := saveRequest{AreaID: f.echoID, To: "All", Subject: "Тема", Body: "Текст", Charset: "KOI8-R"}
+	f.do("POST", "/api/messages", req, &saved, true)
+	got, _ = f.base.Get(saved.ID)
+	if got.Charset != "KOI8-R" || !bytes.Contains(got.Text, koi8("Текст")) || !bytes.Equal(got.Subject, koi8("Тема")) {
+		t.Errorf("KOI8-R message: %q %q", got.Charset, got.Text)
+	}
+	f.do("GET", "/api/messages/"+itoa(saved.ID)+"/edit", nil, &d, false)
+	if d.Charset != "KOI8-R" || d.Body != "Текст" {
+		t.Errorf("edit draft of KOI8-R message: charset %q body %q", d.Charset, d.Body)
+	}
+	req.Charset = "NOSUCH"
+	if code := f.do("POST", "/api/messages", req, nil, true); code != 400 {
+		t.Errorf("save in unknown charset: %d", code)
+	}
+	// A message in the area's own charset keeps no choice.
+	req.Charset = ""
+	f.do("POST", "/api/messages", req, &saved, true)
+	f.do("GET", "/api/messages/"+itoa(saved.ID)+"/edit", nil, &d, false)
+	if d.Charset != "" {
+		t.Errorf("edit draft in the area's charset: %q", d.Charset)
+	}
+}
